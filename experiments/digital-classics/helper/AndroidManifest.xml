@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ecam.classictrial" android:versionCode="1" android:versionName="1.0">
+ <uses-sdk android:minSdkVersion="16" android:targetSdkVersion="16"/>
+ <uses-permission android:name="android.permission.CAMERA"/>
+ <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+ <application android:label="E-Cam Camera Trial" android:theme="@android:style/Theme.Holo.NoActionBar.Fullscreen" android:hardwareAccelerated="true">
+ <uses-library android:name="seccamera" android:required="true"/>
+ <activity android:name="com.ecam.gc100.Trial" android:exported="true" android:screenOrientation="landscape" android:configChanges="keyboardHidden|orientation|screenSize"/>
+ </application>
+</manifest>

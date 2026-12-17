@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E-Cam · A80 response study</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1760px;background:#141515;color:#efeee8;font:14px/1.53 "Segoe UI",sans-serif;padding:0 3vw 30px}
+header,.row{display:flex;align-items:center;gap:12px}header{border-bottom:1px solid #454545;padding:15px 0;margin-bottom:20px}
+.logo{font-size:20px;font-weight:800;letter-spacing:-.7px}.logo b,small{color:#ffa365}.grow{flex:1}
+button,.btn,select{display:inline-block;background:#282929;border:1px solid #444;color:inherit;padding:9px 13px;border-radius:6px;cursor:pointer;font:600 13px "Segoe UI",sans-serif;text-decoration:none}
+button:hover,.btn:hover{background:#474745}
+main{display:grid;grid-template-columns:1fr clamp(295px,25vw,390px);gap:26px}
+#mat{height:clamp(380px,calc(100vh - 210px),880px);background:#090909;display:grid;place-items:center;overflow:hidden;border-radius:9px}
+#frame{position:relative;overflow:hidden;cursor:crosshair;touch-action:none}img{position:absolute;width:100%;height:100%;inset:0;pointer-events:none;user-select:none;display:block}
+#cut{position:absolute;inset:0;overflow:hidden}#line{position:absolute;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 2px #000;pointer-events:none}
+#frame span{position:absolute;top:12px;font:12px Consolas,monospace;background:#151515d9;color:white;padding:5px 10px;border-radius:4px}
+#left{left:12px}#right{right:12px}#wipe{width:100%;margin:16px 0}
+input{accent-color:#ffa365}aside{background:#202121;border:1px solid #343535;border-radius:10px;padding:20px;align-self:start}small{font:12px Consolas,monospace;letter-spacing:1.6px}
+h1{font-size:30px;line-height:1.15;letter-spacing:-1px;margin:9px 0}p{color:#c3c4c0;margin:6px 0 14px}
+label{display:flex;align-items:center;gap:7px;margin:16px 0}#save{background:#ffa365;color:#211912;width:100%;text-align:center;margin-top:12px}#save[hidden]{display:none}
+dl{border-block:1px solid #454545;padding:13px 0;display:grid;grid-template-columns:1fr auto;gap:8px}
+dd{font:14px Consolas,monospace;margin:0;text-align:right}dt,footer{color:#bdbdb7}
+details{margin-top:16px}summary{cursor:pointer;font-weight:600}details p{font-size:13px}a{color:inherit}
+footer{font-size:12px;margin-top:14px}#status{color:#ffa365;font:13px Consolas,monospace}#zoom.on{color:#ffa365}
+@media(max-width:900px){main{grid-template-columns:1fr}#mat{height:53vh}.row,header{flex-wrap:wrap}#subtitle{display:none}}
+</style>
+<header><div class="logo"><b>◎</b> E-CAM</div><span id="subtitle"> / &nbsp; Camera response study</span><div class="grow"></div>
+<button id="reset">GC100 test shot</button><button id="open">＋ Open photo</button><input id="upload" type="file" accept="image/jpeg,image/png,image/webp" hidden></header>
+<main><section><div id="mat"><div id="frame"><img id="out" alt="A80 response estimate"><div id="cut"><img id="before" alt="Source"></div><div id="line"></div><span id="left">GC100</span><span id="right">A80 estimate</span></div></div>
+<input type="range" min="0" max="100" value="45" id="wipe" aria-label="Reveal source on left">
+<div class="row"><select id="base" aria-label="Left image"><option value="src">Original JPEG</option><option value="old">Previous C-2004 look</option></select><button id="zoom">3× detail</button><div class="grow"></div><span id="status" role="status">Preparing…</span></div>
+<footer>Drag across the photograph to compare. Move the pointer in detail view to inspect a different area.</footer></section>
+<aside><small>01 &nbsp; / &nbsp; CANON &nbsp; · &nbsp; 2003</small><h1>PowerShot A80</h1>
+<p>Output study based on four original Canon JPEGs. The left side shows your source. The right side uses the measured response.</p>
+<dl><dt>Output</dt><dd id="dimensions">2272 × 1704</dd><dt>JPEG sampling</dt><dd>4:2:2</dd><dt>Quantization tables</dt><dd>2 matched</dd><dt>Color chart</dt><dd>24 patches</dd><dt>Center edge, 10–90%</dt><dd>1.22 px</dd></dl>
+<label id="match"><input type="checkbox" checked id="crop">Match wide end · 23 → 38 mm</label>
+<p id="source">Your GC100 at ISO 400, f/2.8 and 1/8 s. The crop matches the A80’s field of view.</p>
+<a id="save" class="btn" hidden download="ECam-A80-study.jpg">Save comparison JPEG ↓</a>
+<details open><summary>What’s measured?</summary>
+<p>Canon quantization and Huffman tables, sampling and output size. The color fit uses a photographed chart and nominal patch values. A resolution target supplies an edge profile. Flat patches guide added luminance noise.</p></details>
+<details><summary>Where the estimate ends</summary><p>The GC100 has already applied white balance, tone and detail processing. No matched GC100 chart or raw sensor data was available. The program treats the input as sRGB. It cannot reconstruct clipped channels, Canon metering, CCD behavior or the original Canon processor.</p>
+<p>The center edge profile is applied across the frame. Noise is an estimate from one exposure. Texture depends on the source JPEG.</p></details>
+<details><summary>Validation and sources</summary><p>Leaving one patch out at a time, RGB root mean square error was 10.21 levels versus 13.86 for unmodified nominal values. This checks chart interpolation only.</p>
+<p><a href="https://global.canon/en/c-museum/product/dcc490.html" target="_blank" rel="noopener">Canon A80 specifications</a> · <a href="https://www.imaging-resource.com/cameras/canon-powershot-a80-digital-camera-review-information-specifications/" target="_blank" rel="noopener">Imaging Resource originals</a> · <a href="https://babelcolor.com/colorchecker-2.htm" target="_blank" rel="noopener">X-Rite chart data via BabelColor</a></p></details></aside></main>
+<script type="text/plain" id="kernel">/*KERNEL*/</script>
+<script>
+const $=q=>document.querySelector(q);
+let worker,url,local,detail=false,w=2272,h=1704;
+const inputURL='frames/0.jpg';
+const workerSrc=URL.createObjectURL(new Blob([$('#kernel').textContent],{type:'text/javascript'}));
+function draw(){
+ const t=Math.min($('#mat').clientWidth/w,$('#mat').clientHeight/h);
+ $('#frame').style.width=Math.floor(w*t)+'px';$('#frame').style.height=Math.floor(h*t)+'px';
+ const v=$('#wipe').value;
+ $('#cut').style.clipPath='inset(0 '+(100-v)+'% 0 0)';$('#line').style.left=v+'%';
+ $('#left').style.visibility=v<15?'hidden':'visible';$('#right').style.visibility=v>82?'hidden':'visible';
+ const ratio=(!local&&$('#crop').checked)?38/23:1;
+ $('#before').style.transform='scale('+ratio*(detail?3:1)+')';$('#out').style.transform='scale('+(detail?3:1)+')';
+}
+function move(e){
+ const b=$('#frame').getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),y=Math.max(0,Math.min(1,(e.clientY-b.top)/b.height));
+ if(e.buttons===1||e.type==='pointerdown')$('#wipe').value=x*100;
+ else if(detail){const o=100*x+'% '+100*y+'%';$('#out').style.transformOrigin=o;$('#cut').style.transformOrigin=o;$('#cut').style.transform='';$('#before').style.transformOrigin='center';$('#out').style.translate='0px 0px';
+ $('#before').style.translate=(.5-x)*b.width*2+'px '+(.5-y)*b.height*2+'px'}
+ draw()
+}
+function resetPan(){$('#out').style.transformOrigin='center';$('#before').style.translate='0 0'}
+function left(){
+ const old=$('#base').value==='old';$('#before').src=old?'looks/room-same-C-2004.jpg':local||inputURL;
+ $('#left').textContent=old?'C-2004':local?'Source':'GC100';draw()
+}
+async function run(blob){
+ worker?.terminate();const cur=worker=new Worker(workerSrc);
+ $('#status').textContent='Developing…';$('#save').hidden=true;$('#frame').style.visibility='hidden';
+ resetPan();left();
+ const crop=!local&&$('#crop').checked;
+ $('#match').style.display=local?'none':'flex';$('#base').disabled=!!local;
+ $('#source').textContent=local?'Local JPEG simulation. Original aspect ratio retained.':crop?'Your GC100 at ISO 400, f/2.8 and 1/8 s. The crop matches the A80’s field of view.':'Full GC100 field of view at 23 mm equivalent.';
+ cur.onerror=e=>{$('#status').textContent=e.message};
+ cur.onmessage=async({data:r})=>{
+ if(cur!==worker)return;
+ if(r.error){$('#status').textContent=r.error;cur.terminate();return}
+ if(url)URL.revokeObjectURL(url);
+ url=URL.createObjectURL(r.file);$('#out').src=url;
+ await $('#out').decode();if(cur!==worker)return;
+ w=r.w;h=r.h;$('#dimensions').textContent=w+' × '+h;
+ $('#status').textContent=(r.file.size/1e6).toFixed(2)+' MB · JPEG ready';$('#save').href=url;$('#save').hidden=false;
+ $('#frame').style.visibility='visible';draw();cur.terminate()
+ };
+ if(!blob){
+ const i=new Image();i.src=inputURL;await i.decode();if(cur!==worker)return;
+ const image=await createImageBitmap(i);cur.postMessage({blob:image,crop},[image])
+ }else cur.postMessage({blob,crop})
+}
+$('#wipe').oninput=draw;$('#frame').onpointerdown=move;$('#frame').onpointermove=move;
+$('#base').onchange=left;$('#crop').onchange=()=>run();window.onresize=draw;
+$('#zoom').onclick=()=>{detail=!detail;$('#zoom').classList.toggle('on',detail);resetPan();draw()};
+$('#open').onclick=()=>$('#upload').click();
+$('#upload').onchange=()=>{const f=$('#upload').files[0];if(!f)return;if(local)URL.revokeObjectURL(local);local=URL.createObjectURL(f);$('#base').value='src';run(f);$('#upload').value=''};
+$('#reset').onclick=()=>{if(local)URL.revokeObjectURL(local);local=null;$('#crop').checked=true;$('#base').value='src';run()};
+run();
+</script></html>

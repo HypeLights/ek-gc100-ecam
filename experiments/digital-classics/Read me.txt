@@ -1,0 +1,35 @@
+E-CAM   /   DIGITAL CLASSICS
+GC100 capture study   ·   17 December 2026
+
+Open Digital Classics.html in Chrome or Edge. Keep the frames, looks and build folders beside the HTML. All processing happens locally. The portable ZIP includes the nine original camera JPEGs.
+
+Try the blind test before looking at names. Start with color. Switch on 3× detail to judge the hanging lights, edges of the sign and deep shadows. Double-click a look, choose the left image below the slider and move the divider. Click the photo to zoom. ← and → switch the right image.
+
+Camera + finish
+Each look starts with its own exposure from your GC100. The desktop pass adds optical effects, resolution, color, edge detail, grain and JPEG compression. The reference stays untouched.
+
+Camera only
+These are the nine original 4608 × 3456 JPEGs. Exposure compensation, wide dynamic range, sharpness, tone, color and white balance offsets were requested before capture. The EXIF verifies exposure, aperture and ISO. It does not verify how much of each processing setting the firmware applied. WB lists amber/blue then green/magenta shifts. Positive values mean amber and green respectively.
+
+Same photo
+All eight looks use a single original, including when you open or drop your own JPEG, PNG or WebP. This keeps focus, position and exposure identical across the test. The browser may resize and compress a little differently from the pre-rendered examples. Simulation only changes the copies. JPEG processing cannot restore clipped detail. The model names describe creative influences. These are not measured reproductions of specific sensors.
+
+To judge the effect of shooting differently, choose Camera + finish, open Compare full frame, then select Same photo on the left. To judge the desktop effect alone, choose Camera only on the left. The nine exposures happened at different moments, so camera motion and focus can influence apparent sharpness.
+
+Mark Best color and Best texture independently. A Keep / Maybe / Pass rating and a short note will help narrow the designs. Selections are separate per scene and mode. Copy feedback collects all saved picks as plain text with names revealed. Paste it back into the chat. The viewer doesn't send your photos or picks anywhere.
+
+Frame order
+0  GC100 original
+1  C-2004    Canon PowerShot A series
+2  IX-07     Canon Digital IXUS
+3  S-2005    Sony Cyber-shot
+4  N-2003    Nikon Coolpix
+5  F-2006    Fujifilm FinePix
+6  K-2002    Kodak EasyShare
+7  VGA-99    VGA compact
+8  PHONE-08  Early camera phone
+
+Daylight photograph
+Oldtimers on Paseo de Marti, Havana, Cuba by kuhnmi. Resized and processed for the eight variants.
+https://commons.wikimedia.org/wiki/File:Oldtimers_on_Paseo_de_Marti,_Havana,_Cuba_(41807460714).jpg
+CC BY 2.0   https://creativecommons.org/licenses/by/2.0/

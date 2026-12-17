@@ -29,3 +29,7 @@ java -cp build/test-classes com.ecam.gc100.LaunchGateTest
 This unit has an inoperative mechanical shutter and aperture drive. Preserve the rolling shutter guard on every exposure, the wide-open aperture handling and the existing flash protections. Keep the stock Camera package and BootCamera receiver enabled. Never write M-9MO flash category 0x0F. The standard image path retains 16 MP output, JPEG quality 94, EXIF handling and memory fallbacks.
 
 The hardware harness in tests/benchmark.ps1 can restart E-Cam and take photos. Check the selected device and lens clearance before running it. Replay requires the matching installed APK and the camera-side reference JPEG. Build and offline checks do not install anything.
+
+## Desktop experiments
+
+[Digital Classics and the A80 study](experiments/digital-classics/) contain the separate offline comparison tools, calibration data and trial capture source. The experiments do not change the shipping camera pipeline.

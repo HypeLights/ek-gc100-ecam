@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digital Classics — E-Cam</title>
+<style>/*STYLE*/</style></head>
+<body>
+<header><div class="brand"><svg width="35" height="28" viewBox="0 0 35 28" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="1.5" y="5" width="32" height="21" rx="4"/><circle cx="18" cy="15.5" r="7"/><path d="M5 1h7m14 9h4"/></svg>E-CAM</div>
+<h1>Digital Classics</h1>
+<div class="push"></div><div class="offline">Local only</div>
+<button id="open">＋ &nbsp;Open photo</button><input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+</header>
+<nav>
+<select id="scene" aria-label="Photo"><option value="room">GC100 · Nine shots</option><option value="city">Havana · Daylight</option></select>
+<div id="modes" class="seg"><button data-mode="mix">Camera + finish</button><button data-mode="raw">Camera only</button><button data-mode="same">Same photo</button></div>
+<div class="push"></div>
+<button aria-pressed="false" id="detail">3× detail</button><button id="blind" aria-pressed="false">Blind test</button>
+</nav>
+<div class="context"><span id="hint"></span><span id="progress" role="status"></span></div>
+<main><section id="grid" aria-label="Photo comparison"></section>
+<aside>
+<div class="row"><small id="counter"></small><div class="push"></div><button id="prev" aria-label="Previous">←</button><button id="next" aria-label="Next">→</button></div>
+<h2 id="name"></h2><strong id="model"></strong><p id="desc"></p>
+<div id="spec"></div>
+<div class="row"><button id="compare">Compare full frame</button><a id="download" download title="Save this file" aria-label="Save this file">↓</a></div>
+<hr><div class="row"><small>Your picks</small><span class="push"></span><span id="rated"></span></div>
+<div class="row votes"><button>Keep</button><button>Maybe</button><button>Pass</button></div>
+<div id="likes" class="row"><button>Best color</button><button>Best texture</button></div>
+<textarea id="notes" placeholder="What would you change on this look?" aria-label="Notes for this look" maxlength="800"></textarea>
+<button id="copy">Copy feedback</button><div id="status" role="status"></div>
+</aside></main>
+<footer><span id="tip">Click a frame to rate it. Double-click to compare. Use ← → to switch looks.</span>
+<span>Creative interpretations · No model calibration</span></footer>
+<div id="credit" hidden>Daylight test from <a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Oldtimers_on_Paseo_de_Marti,_Havana,_Cuba_(41807460714).jpg">Oldtimers on Paseo de Marti, Havana, Cuba</a> by kuhnmi, <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>. Variants resized and processed.</div>
+<dialog id="viewer"><div class="row"><b id="viewTitle"></b><div class="push"></div><button id="zin">3× detail</button><button id="close">Close ×</button></div>
+<div id="stage"><div id="pair"><img id="target" alt="Selected look"><div id="cut"><img id="origin" alt="Base for comparison"></div><i id="line"></i></div></div>
+<div class="row" id="adjust"><select id="base" aria-label="Left side"><option value="ref">Original</option><option value="shot">Camera only</option></select>
+<input type="range" min="0" max="100" value="44" id="wipe" aria-label="Reveal original"><span id="right"></span><button id="back" aria-label="Previous look">←</button><button id="ahead" aria-label="Next look">→</button></div>
+<p>Drag the slider to compare. Click the image to center the detail view. Use ← → for other looks.</p></dialog>
+<dialog id="summary"><h3>Your feedback</h3><textarea readonly id="report"></textarea><button onclick="this.parentNode.close()">Done</button></dialog>
+<script id="kernel" type="text/plain">/*ENGINE*/</script>
+<script>/*DATA*/</script>
+<script>/*APP*/</script>
+</body></html>
