@@ -280,6 +280,26 @@ public class FilmLooks {
     public static void applyRecipeBand(int[] px, int w, int h, int globalStartY,
                                        int look, int grainLevel, int toneIdx,
                                        int[] nightPushLut, int nightChromaKeep256, int bwTint) {
+        grade(px,w,h,globalStartY,look,grainLevel,toneIdx,nightPushLut,nightChromaKeep256,bwTint,true);
+    }
+
+    // Generate the preview from the save kernel. Grain and spatial bloom are
+    // applied after interpolation, never baked into individual lattice points.
+    static int[] previewTable(int look,int tone,int tint,boolean grainEnabled,float gain) {
+        if (FilmCube.uses(look) && gain<=1.01f) return FilmCube.table(look,tone);
+        int[] colors=new int[FilmCube.SIZE];
+        int n=0;
+        for (int b=0;b<17;b++) for (int g=0;g<17;g++) for (int r=0;r<17;r++)
+            colors[n++]=0xff000000|(Math.min(255,r*16)<<16)|(Math.min(255,g*16)<<8)|Math.min(255,b*16);
+        if (needsCpuPass(look,grainEnabled?1:0,tone,gain)) {
+            int[] push=gain>1.01f ? ImageProcessor.buildFilmicPushLut(gain) : null;
+            grade(colors,289,17,0,look,0,tone,push,gain>2f?200:push==null?256:225,tint,false);
+        }
+        return colors;
+    }
+
+    private static void grade(int[] px,int w,int h,int globalStartY,int look,int grainLevel,
+                              int toneIdx,int[] nightPushLut,int nightChromaKeep256,int bwTint,boolean addGrain) {
         if (px == null) return;
         if (FilmCube.uses(look)) {
             FilmCube.apply(px,w,h,globalStartY,look,grainLevel,toneIdx,nightPushLut,nightChromaKeep256);
@@ -293,7 +313,7 @@ public class FilmLooks {
         final boolean doPush = (nightPushLut != null);
         final int nightInv256 = 256 - nightChromaKeep256;
 
-        int grainAmp = grainAmplitude(lk, grainLevel);
+        int grainAmp = addGrain ? grainAmplitude(lk, grainLevel) : 0;
         int seed = grainSeed(lk, globalStartY);
         final int total = w * h;
 

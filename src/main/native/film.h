@@ -14,7 +14,7 @@ static inline unsigned filmPixel(const jint *table,int r,int g,int b) {
 
 // Eight adjacent pixels share a contiguous grain load. No resets at JPEG boundaries.
 static void filmRow(Byte *rgba,int *params,const jint *cube,const jbyte *noise,int y) {
-    const int keep=params[4],amp=params[3]==28?30:params[3]==14?15:0;
+    const int keep=params[4],amp=(params[3]*15+7)/14;
     const int *push=params+518;
     noise+=(y&255)*256;
     for (int x=0;x<params[0];x+=8,rgba+=32) {

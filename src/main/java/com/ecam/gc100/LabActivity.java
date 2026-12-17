@@ -742,7 +742,7 @@ public class LabActivity extends Activity {
     private void runSpeedProof(SurfaceTexture st, boolean compare) {
         SecCameraBridge cam = null;
         try {
-            log(compare ? "=== v11.0 same-frame save comparison ===" : "=== v85 speed test ===");
+            log(compare ? "=== v11.1 same-frame save comparison ===" : "=== v85 speed test ===");
             if (compare && getIntent().getBooleanExtra("replay",false)) {
                 File source = new File(ispdDir,"verify_16mp_auto.jpg");
                 long size = source.length();

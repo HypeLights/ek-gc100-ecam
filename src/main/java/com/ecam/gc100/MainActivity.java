@@ -2094,6 +2094,7 @@ public class MainActivity extends Activity {
 
     private void updateDockTelemetry() {
         if (currentMode == MODE_VIDEO) {
+            glView.setNightGain(ISO_NIGHT_GAIN[isoIdx]);
             dockLblTv.setText("VIDEO");
             dockValTv.setText(videoRecorder.isRecording() ? "REC" : "1080p");
             dockValTv.setTextColor(videoRecorder.isRecording() ? CRIMSON : Color.WHITE);
@@ -2111,14 +2112,17 @@ public class MainActivity extends Activity {
             int effMinDenom = (!manualTv && isoIdx == 0 && currentMode == MODE_PHOTO && hiRes16Mp)
                     ? computeEffectiveMinDenom(minTvIdx, currentZoomLevel) : 0;
             double meteredSec = parseShutterSeconds(liveShutter);
-            boolean antiBlurLive = (effMinDenom > 0 && meteredSec > 0 && (1.0 / meteredSec) < effMinDenom * 0.92);
+            boolean antiBlurLive = (xenonMode == 0 && effMinDenom > 0 && meteredSec > 0 && (1.0 / meteredSec) < effMinDenom * 0.92);
 
+            if (!antiBlurLive) glView.setNightGain(ISO_NIGHT_GAIN[isoIdx]);
             if (manualTv) {
                 dockLblTv.setText("TV LOCK");
                 dockValTv.setText(TV_LABELS[tvIdx]);
                 dockValTv.setTextColor(AMBER);
             } else if (antiBlurLive) {
                 int[] pred = computeAutoIsoFloorPlan(meteredSec, liveAutoIso, effMinDenom, MAX_ISO_VALS[maxAutoIsoIdx]);
+                // Mirror the exact digital push chosen by capturePhoto at the ISO ceiling.
+                glView.setNightGain(pred[2]>=10000 ? 1.65f : ISO_NIGHT_GAIN[isoIdx]);
                 dockLblTv.setText("MIN " + MIN_TV_SHORT[minTvIdx]);
                 dockValTv.setText("1/" + pred[0]);
                 dockValTv.setTextColor(MINT);

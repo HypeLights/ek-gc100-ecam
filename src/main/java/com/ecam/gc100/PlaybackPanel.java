@@ -1931,8 +1931,14 @@ final class PlaybackPanel extends android.content.ContextWrapper {
 
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = (origW > 3200) ? 4 : ((origW > 1600) ? 2 : 1);
-                opts.inPreferredConfig = Bitmap.Config.RGB_565;
-                bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+                // Match the ARGB postview and avoid RGB565 banding in dark grades.
+                opts.inPreferredConfig = ParallelJpeg.headroom()>64 ?
+                        Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
+                try { bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), opts); }
+                catch (OutOfMemoryError e) {
+                    opts.inPreferredConfig=Bitmap.Config.RGB_565;
+                    bmp=BitmapFactory.decodeFile(f.getAbsolutePath(),opts);
+                }
 
                 File tf = ImageProcessor.getThumbCacheFile(f);
                 if (allowSidecar && bmp != null && tf != null && !tf.exists()) {

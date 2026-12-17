@@ -98,7 +98,14 @@ final class ParallelJpeg {
             if (FilmLooks.hasHalation(look) && halationMap == null) {
                 halationMap = FilmLooks.buildHalationMap(small, look);
             }
-            if (grade(small,config,seeds,0,cube,noise)==0) throw new IllegalStateException("Preview grade");
+            // Match reduced-size JPEG grain at review scale. Keep the worker
+            // parameters immutable for the full-resolution encoder.
+            int[] display=config;
+            if (config[3]>0) {
+                display=config.clone();
+                display[3]=Math.max(1,Math.round(config[3]*(FilmCube.uses(look)?0.52f:0.36f)));
+            }
+            if (grade(small,display,seeds,0,cube,noise)==0) throw new IllegalStateException("Preview grade");
             if (halationMap != null) FilmLooks.applyHalationToBitmap(small, 0, small.getHeight(), halationMap);
         }
         void apply(Bitmap tile,int y) {

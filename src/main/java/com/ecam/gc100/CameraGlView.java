@@ -15,13 +15,7 @@ import java.nio.FloatBuffer;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
-/**
- * Ultra-fast OpenGL ES 2.0 SurfaceTexture viewfinder tuned specifically for Exynos 4412 Mali-400 MP4:
- *  - Compiles a dedicated, branch-free micro-shader per Fujifilm look (lazy-cached in lookProgs[8])
- *    so Mali-400 executes ZERO dead branches and minimal registers -> locked 30/60fps & lower battery draw!
- *  - Hardware-accelerated 128x64 Power-of-Two offscreen FBO Kawase Bloom (only 8,192 pixels!)
- *    for true silky-smooth optical halation on 800T & NOST.NEG with <0.4ms GPU cost.
- */
+/** GL preview grades the incoming OES frame with a LUT built from the still recipe. */
 public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Renderer,
         SurfaceTexture.OnFrameAvailableListener {
 
@@ -36,7 +30,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
     private static final class LookProgram {
         int id;
         int aPos, aTex, uTexMatrix, uTex, uBloom;
-        int uCube, uNoise, uTime, uNightGain, uGrainAmp, uToneDelta, uBwTint, uBloomStr;
+        int uCube, uNoise, uGrainAmp, uBloomStr;
     }
 
     private static final String VERT_SHADER =
@@ -81,120 +75,26 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
             "}\n";
 
     private static String buildLookFragmentShader(int look) {
-        boolean hasBloom = (look == FilmLooks.LOOK_800T || look == FilmLooks.LOOK_NOSTNEG);
-        StringBuilder sb = new StringBuilder(1400);
-        sb.append("#extension GL_OES_EGL_image_external : require\n")
-          .append("precision mediump float;\n")
-          .append("uniform samplerExternalOES sTex;\n");
-        if (FilmCube.uses(look)) sb.append("uniform sampler2D sCube;\nuniform sampler2D sNoise;\n");
-        if (hasBloom) {
-            sb.append("uniform sampler2D sBloom;\n")
-              .append("uniform float uBloomStr;\n");
-        }
-        sb.append("uniform float uTime;\n")
-          .append("uniform float uNightGain;\n")
-          .append("uniform float uGrainAmp;\n")
-          .append("uniform float uToneDelta;\n");
-        if (look == FilmLooks.LOOK_ACROS) {
-            sb.append("uniform int uBwTint;\n");
-        }
-        sb.append("varying vec2 vTex;\n");
-        if (hasBloom) sb.append("varying vec2 vQuad;\n");
-
-        sb.append("vec3 filmCurve(vec3 c, float sc, float lift, float roll) {\n")
-          .append("  float s = max(0.0, sc + uToneDelta);\n")
-          .append("  vec3 lo = c - (0.5 - c) * c * s;\n")
-          .append("  vec3 hi = c + (c - 0.5) * (1.0 - c) * s;\n")
-          .append("  vec3 y = mix(lo, hi, step(vec3(0.5), c));\n")
-          .append("  vec3 ex = max(vec3(0.0), (y - 0.72) / 0.28);\n")
-          .append("  vec3 rolled = 0.72 + 0.28 * (ex / (1.0 + ex * roll * 1.4)) * (1.0 + roll * 0.55);\n")
-          .append("  y = mix(y, rolled, step(vec3(0.72), y));\n")
-          .append("  return clamp(lift + y * (1.0 - lift * 0.85), 0.0, 1.0);\n")
-          .append("}\n")
-          .append("float rand(vec2 co) {\n")
-          .append("  return fract(sin(dot(co, vec2(12.9898, 78.233)) + uTime) * 43758.5453);\n")
-          .append("}\n")
-          .append("void main() {\n")
-          .append("  vec3 c = texture2D(sTex, vTex).rgb;\n")
-          .append("  if (uNightGain > 1.01) {\n")
-          .append("    c = clamp((c * uNightGain) / (vec3(1.0) + c * (uNightGain - 1.0) * 0.55), 0.0, 1.0);\n")
-          .append("  }\n");
-
-        if (FilmCube.uses(look)) {
-            // Two bilinear lookups across adjacent blue slices of a 17x17x17 cube.
-            sb.append("  vec3 p = clamp(c,0.0,1.0) * 15.9375;\n")
-              .append("  vec2 uv = (vec2(p.r + floor(p.b)*17.0, p.g)+0.5)/vec2(289.0,17.0);\n")
-              .append("  c = mix(texture2D(sCube,uv).rgb,texture2D(sCube,uv+vec2(1.0/17.0,0.0)).rgb,fract(p.b));\n")
-              .append("  float l = dot(c,vec3(0.299,0.587,0.114));\n")
-              .append("  float n = texture2D(sNoise,gl_FragCoord.xy/256.0).r-0.502;\n")
-              .append("  gl_FragColor=vec4(clamp(c+n*uGrainAmp*4.0*l*(1.0-l),0.0,1.0),1.0);\n}\n");
-            return sb.toString();
-        } else if (look == FilmLooks.LOOK_STD) {
-            sb.append("  if (abs(uToneDelta) > 0.01) c = filmCurve(c, 0.14, 0.0, 0.14);\n");
-        } else if (look == FilmLooks.LOOK_CHROME) {
-            sb.append("  float l = dot(c, vec3(0.299, 0.587, 0.114));\n")
-              .append("  float cce = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) * 0.11;\n")
-              .append("  c = mix(vec3(l), c, vec3(0.83, 0.72, 0.85)) - vec3(cce, cce, cce * 0.5);\n")
-              .append("  vec3 shad = vec3(-0.055, 0.0, 0.094) * clamp((0.44 - l) * 2.2, 0.0, 1.0);\n")
-              .append("  vec3 high = vec3(0.062, 0.031, -0.055) * clamp((l - 0.56) * 2.2, 0.0, 1.0);\n")
-              .append("  c = filmCurve(clamp(c + shad + high, 0.0, 1.0), 0.56, 0.008, 0.24);\n");
-        } else if (look == FilmLooks.LOOK_CLNEG) {
-            sb.append("  float l = dot(c, vec3(0.299, 0.587, 0.114));\n")
-              .append("  float cce = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) * 0.094;\n")
-              .append("  vec3 m = vec3(c.r * 1.06 + c.g * 0.03 - c.b * 0.047 - cce * 0.5,\n")
-              .append("                c.r * 0.015 + c.g * 0.96 + c.b * 0.023 - cce,\n")
-              .append("                c.b * 0.914 + c.g * 0.047 - cce);\n")
-              .append("  vec3 shad = vec3(-0.086, 0.109, 0.133) * clamp((0.47 - l) * 2.1, 0.0, 1.0);\n")
-              .append("  vec3 high = vec3(0.102, 0.016, -0.102) * clamp((l - 0.47) * 1.9, 0.0, 1.0);\n")
-              .append("  c = filmCurve(clamp(m + shad + high, 0.0, 1.0), 0.66, 0.022, 0.22);\n");
-        } else if (look == FilmLooks.LOOK_NOSTNEG) {
-            sb.append("  float l = dot(c, vec3(0.299, 0.587, 0.114));\n")
-              .append("  vec3 m = vec3(c.r * 1.07 + c.g * 0.039 - c.b * 0.031,\n")
-              .append("                c.r * 0.039 + c.g * 0.984 - c.b * 0.015,\n")
-              .append("                c.b * 0.883 + c.g * 0.039 + 0.055);\n")
-              .append("  vec3 high = vec3(0.109, 0.055, -0.086) * clamp((l - 0.46) * 1.9, 0.0, 1.0);\n")
-              .append("  vec3 shad = vec3(0.031, 0.0, 0.047) * clamp((0.46 - l) * 2.1, 0.0, 1.0);\n")
-              .append("  c = filmCurve(clamp(m + high + shad, 0.0, 1.0), 0.36, 0.018, 0.28);\n");
-        } else if (look == FilmLooks.LOOK_REALA) {
-            sb.append("  float l = dot(c, vec3(0.299, 0.587, 0.114));\n")
-              .append("  c = mix(vec3(l), c, vec3(0.92, 0.90, 0.89));\n")
-              .append("  c = clamp(c * vec3(1.03, 1.008, 0.976) + vec3(0.020, 0.016, 0.016), 0.0, 1.0);\n")
-              .append("  c = filmCurve(c, 0.22, 0.012, 0.26);\n");
-        } else if (look == FilmLooks.LOOK_VELVIA) {
-            sb.append("  float l = dot(c, vec3(0.299, 0.587, 0.114));\n")
-              .append("  float cce = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) * 0.133;\n")
-              .append("  c = mix(vec3(l), c, vec3(1.23, 1.21, 1.26)) - vec3(cce, cce * 0.5, cce);\n")
-              .append("  c = filmCurve(clamp(c, 0.0, 1.0), 0.62, 0.0, 0.16);\n");
-        } else if (look == FilmLooks.LOOK_ACROS) {
-            sb.append("  float bw = dot(c, vec3(0.50, 0.40, 0.10));\n")
-              .append("  float v = filmCurve(vec3(bw), 0.78, 0.006, 0.22).r;\n")
-              .append("  float tw = 4.0 * v * (1.0 - v);\n")
-              .append("  if (uBwTint == 1) c = clamp(vec3(v + tw * 0.086, v + tw * 0.027, v - tw * 0.078), 0.0, 1.0);\n")
-              .append("  else if (uBwTint == 2) c = clamp(vec3(v - tw * 0.063, v - tw * 0.012, v + tw * 0.094), 0.0, 1.0);\n")
-              .append("  else c = vec3(v);\n");
-        } else if (look == FilmLooks.LOOK_800T) {
-            sb.append("  float l = dot(c, vec3(0.299, 0.587, 0.114));\n")
-              .append("  vec3 shad = vec3(-0.125, 0.055, 0.188) * clamp((0.5 - l) * 2.0, 0.0, 1.0);\n")
-              .append("  vec3 high = vec3(0.188, 0.062, -0.125) * clamp((l - 0.5) * 2.0, 0.0, 1.0);\n")
-              .append("  c = filmCurve(clamp(c + shad + high, 0.0, 1.0), 0.46, 0.014, 0.20);\n");
-        }
-
-        if (hasBloom) {
-            sb.append("  if (uBloomStr > 0.001) {\n")
-              .append("    vec3 halo = min(vec3(1.0), texture2D(sBloom, vQuad).rgb * uBloomStr);\n")
-              .append("    c = 1.0 - (1.0 - c) * (1.0 - halo);\n")
-              .append("  }\n");
-        }
-        sb.append("  float effGrain = (uGrainAmp > 0.001) ? uGrainAmp : ")
-          .append(look == FilmLooks.LOOK_ACROS ? "0.028;\n" : "0.0;\n")
-          .append("  if (effGrain > 0.001) {\n")
-          .append("    float fl = dot(c, vec3(0.299, 0.587, 0.114));\n")
-          .append("    float g = (rand(vTex * 360.0) - 0.5) * effGrain * (4.0 * fl * (1.0 - fl));\n")
-          .append("    c = clamp(c + vec3(g), 0.0, 1.0);\n")
-          .append("  }\n")
-          .append("  gl_FragColor = vec4(c, 1.0);\n")
-          .append("}\n");
-        return sb.toString();
+        boolean bloom=FilmLooks.hasHalation(look);
+        return "#extension GL_OES_EGL_image_external : require\n"
+             + "precision mediump float;\n"
+             + "uniform samplerExternalOES sTex;\n"
+             + "uniform sampler2D sCube;\nuniform sampler2D sNoise;\n"
+             + "uniform float uGrainAmp;\nvarying vec2 vTex;\n"
+             + (bloom ? "uniform sampler2D sBloom;\nuniform float uBloomStr;\nvarying vec2 vQuad;\n" : "")
+             + "void main() {\n"
+             + "  vec3 p=clamp(texture2D(sTex,vTex).rgb,0.0,1.0)*15.9375;\n"
+             + "  vec2 uv=(vec2(p.r+floor(p.b)*17.0,p.g)+0.5)/vec2(289.0,17.0);\n"
+             + "  vec3 c=mix(texture2D(sCube,uv).rgb,texture2D(sCube,uv+vec2(1.0/17.0,0.0)).rgb,fract(p.b));\n"
+             + "  if (uGrainAmp>0.0) {\n"
+             + "    float l=dot(c,vec3(0.299,0.587,0.114));\n"
+             + "    float n=texture2D(sNoise,gl_FragCoord.xy/256.0).r-0.502;\n"
+             + "    c=clamp(c+n*uGrainAmp*4.0*l*(1.0-l),0.0,1.0);\n"
+             + "  }\n"
+             + (bloom ? "  if (uBloomStr>0.0) {\n"
+             + "    vec3 glow=min(vec3(1.0),texture2D(sBloom,vQuad).rgb*uBloomStr);\n"
+             + "    c=1.0-(1.0-c)*(1.0-glow);\n  }\n" : "")
+             + "  gl_FragColor=vec4(c,1.0);\n}\n";
     }
 
     private static final float[] QUAD_POS = {
@@ -237,8 +137,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
     void afterNextFrame(Runnable callback) { nextFrame.set(callback); }
     private volatile int currentLook = 0;
     private volatile float nightGain = 1.0f;
-    private volatile float grainAmp = 0.0f;
-    private volatile float toneDelta = 0.0f;
+    private volatile int grainLevel;
     private volatile int bwTint = 0;
     private volatile float targetAspect = 4f / 3f;
     private volatile int rightInsetPx = 122;
@@ -281,13 +180,12 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
     }
 
     public void setGrainLevel(int level) {
-        this.grainAmp = (level == 2) ? 0.115f : (level == 1 ? 0.056f : 0.0f);
+        this.grainLevel = level;
         requestRender();
     }
 
     public void setToneIndex(int toneIdx) {
         cubeTone=toneIdx;
-        this.toneDelta = (toneIdx == 0) ? -0.22f : (toneIdx == 2 ? 0.24f : 0.0f);
         requestRender();
     }
 
@@ -297,6 +195,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
     }
 
     public void setNightGain(float gain) {
+        if (nightGain==gain) return;
         this.nightGain = Math.max(1.0f, gain);
         requestRender();
     }
@@ -359,11 +258,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         lp.uNoise=GLES20.glGetUniformLocation(lp.id,"sNoise");
         lp.uTex = GLES20.glGetUniformLocation(lp.id, "sTex");
         lp.uBloom = GLES20.glGetUniformLocation(lp.id, "sBloom");
-        lp.uTime = GLES20.glGetUniformLocation(lp.id, "uTime");
-        lp.uNightGain = GLES20.glGetUniformLocation(lp.id, "uNightGain");
         lp.uGrainAmp = GLES20.glGetUniformLocation(lp.id, "uGrainAmp");
-        lp.uToneDelta = GLES20.glGetUniformLocation(lp.id, "uToneDelta");
-        lp.uBwTint = GLES20.glGetUniformLocation(lp.id, "uBwTint");
         lp.uBloomStr = GLES20.glGetUniformLocation(lp.id, "uBloomStr");
         lookProgs[idx] = lp;
         return lp;
@@ -375,7 +270,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         for (int i = 0; i < lookProgs.length; i++) lookProgs[i] = null;
 
         filmTextures[0]=filmTextures[1]=0;
-        uploadedCube=null;
+        paletteKey=-1;
         // Pre-compile active look immediately for instant first frame
         getOrCompileLookProgram(currentLook);
 
@@ -414,7 +309,8 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
 
     private final int[] filmTextures=new int[2];
     private volatile int cubeTone=1;
-    private int[] uploadedCube;
+    private int paletteKey=-1;
+    private float paletteGain;
     private final ByteBuffer atlas=ByteBuffer.allocateDirect(FilmCube.SIZE*4);
     private static void setupFilmTexture(int wrap,int filter) {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,filter);
@@ -428,8 +324,12 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         if (create) GLES20.glGenTextures(2,filmTextures,0);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,filmTextures[0]);
-        int[] colors=FilmCube.table(look,cubeTone);
-        if (uploadedCube!=colors) {
+        int tone=cubeTone, tint=bwTint;
+        boolean grain=grainLevel>0;
+        float gain=nightGain;
+        int key=look*32+tone*8+tint*2+(grain?1:0);
+        if (paletteKey!=key || paletteGain!=gain) {
+            int[] colors=FilmLooks.previewTable(look,tone,tint,grain,gain);
             atlas.clear();
             for (int g=0;g<17;g++) for (int b=0;b<17;b++) for (int r=0;r<17;r++) {
                 int rgb=colors[r+17*g+289*b];
@@ -439,7 +339,8 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
             setupFilmTexture(GLES20.GL_CLAMP_TO_EDGE,GLES20.GL_LINEAR);
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D,0,GLES20.GL_RGBA,289,17,0,
                     GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,atlas);
-            uploadedCube=colors;
+            paletteKey=key;
+            paletteGain=gain;
         }
         GLES20.glUniform1i(lp.uCube,1);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
@@ -506,10 +407,10 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         GLES20.glUniform1i(exSampLoc, 0);
         GLES20.glUniformMatrix4fv(exMatLoc, 1, false, texMatrix, 0);
         if (look == FilmLooks.LOOK_800T) {
-            GLES20.glUniform1f(exThreshLoc, 0.74f);
+            GLES20.glUniform1f(exThreshLoc, 190f/255f);
             GLES20.glUniform3f(exTintLoc, 1.0f, 0.25f, 0.06f);
         } else {
-            GLES20.glUniform1f(exThreshLoc, 0.79f);
+            GLES20.glUniform1f(exThreshLoc, 202f/255f);
             GLES20.glUniform3f(exTintLoc, 1.0f, 0.66f, 0.16f);
         }
         drawQuad(exPosLoc, exTexLoc);
@@ -595,7 +496,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         }
 
         int lk = currentLook;
-        boolean doBloom = bloomReady && (lk == FilmLooks.LOOK_800T || lk == FilmLooks.LOOK_NOSTNEG);
+        boolean doBloom = bloomReady && FilmLooks.hasHalation(lk);
         if (doBloom) {
             renderBloomPasses(lk);
         }
@@ -615,15 +516,14 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bloomTex[0]);
             GLES20.glUniform1i(lp.uBloom, 1);
-            GLES20.glUniform1f(lp.uBloomStr, doBloom ? (lk == FilmLooks.LOOK_800T ? 1.45f : 0.95f) : 0.0f);
+            GLES20.glUniform1f(lp.uBloomStr, doBloom ? (lk == FilmLooks.LOOK_800T ? 310f/256f : 215f/256f) : 0.0f);
         }
 
         GLES20.glUniformMatrix4fv(lp.uTexMatrix, 1, false, texMatrix, 0);
-        if (lp.uTime >= 0) GLES20.glUniform1f(lp.uTime, (System.currentTimeMillis() % 10000L) * 0.001f);
-        if (lp.uNightGain >= 0) GLES20.glUniform1f(lp.uNightGain, nightGain);
-        if (lp.uGrainAmp >= 0) GLES20.glUniform1f(lp.uGrainAmp, grainAmp);
-        if (lp.uToneDelta >= 0) GLES20.glUniform1f(lp.uToneDelta, toneDelta);
-        if (lp.uBwTint >= 0) GLES20.glUniform1i(lp.uBwTint, bwTint);
+        // The full JPEG is reduced by ~4.8x at fit-to-screen. Avoid
+        // magnifying its grain into full-size viewfinder speckles.
+        float amplitude=FilmLooks.grainAmplitude(lk,grainLevel);
+        GLES20.glUniform1f(lp.uGrainAmp,amplitude*(FilmCube.uses(lk)?0.0021f:0.0029f));
 
         drawQuad(lp.aPos, lp.aTex);
 
