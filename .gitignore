@@ -1,0 +1,40 @@
+# Build intermediates
+build/
+dist/
+*.idsig
+*.class
+
+# Signing keys
+debug.keystore
+*.jks
+*.keystore
+
+# Heavy raw reverse-engineering binaries & dumps (keep docs/ and src/ clean)
+analysis/*.so
+analysis/*.odex
+analysis/*.dex
+analysis/*_disasm.txt
+analysis/*.jpg
+analysis/*.png
+releases/
+*.apk
+*.aab
+*.pem
+*.p12
+*.key
+*.log
+.env*
+local.properties
+tests/*.txt
+*.jpg
+*.jpeg
+*.dng
+*.raw
+*.zip
+node_modules/
+experiments/digital-classics/frames/
+experiments/digital-classics/looks/
+experiments/digital-classics/*.html
+experiments/digital-classics/calibration/*.html
+!experiments/digital-classics/calibration/page.html
+experiments/digital-classics/calibration/chart.txt
