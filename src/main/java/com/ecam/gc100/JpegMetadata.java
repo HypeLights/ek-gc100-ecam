@@ -42,6 +42,19 @@ final class JpegMetadata {
         if (sub != 0) directory(sub, photo);
     }
 
+    String exposureSummary(){
+        StringBuilder result=new StringBuilder("EXIF");
+        for(int e:photo){
+            int tag=u16(e);
+            if((tag==0x829a || tag==0x829d || tag==0x920a) && size(e)==8 && u16(e+2)==5){
+                int p=checked(u32(e+8),8);
+                result.append(tag==0x829a?" seconds=":tag==0x829d?" f=":" focal=").append(u32(p)).append('/').append(u32(p+4));
+            }
+        }
+        if(isoOffset>=0)result.append(" iso=").append(u16(isoOffset));
+        return result.toString();
+    }
+
     private int u16(int p) {
         return ((src[p+(little?1:0)] & 255) << 8) | (src[p+(little?0:1)] & 255);
     }
