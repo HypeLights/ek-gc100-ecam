@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 
-/** Bounded TIFF reader for camera JPEGs. Never mutates the capture buffer. */
+/** Bounded TIFF reader for camera JPEGs. Only useSensorTime edits fresh captures. */
 final class JpegMetadata {
     private final byte[] src;
     private final int base, end;
@@ -42,17 +42,26 @@ final class JpegMetadata {
         if (sub != 0) directory(sub, photo);
     }
 
-    String exposureSummary(){
-        StringBuilder result=new StringBuilder("EXIF");
-        for(int e:photo){
-            int tag=u16(e);
-            if((tag==0x829a || tag==0x829d || tag==0x920a) && size(e)==8 && u16(e+2)==5){
-                int p=checked(u32(e+8),8);
-                result.append(tag==0x829a?" seconds=":tag==0x829d?" f=":" focal=").append(u32(p)).append('/').append(u32(p+4));
+    // Only on a fresh 16MP capture, before dispatch to the save worker.
+    // Some GC100 JPEGs retain the metering time even after a manual lock.
+    // Reject missing or implausible readbacks and preserve the original header.
+    boolean useSensorTime(int n, int d, double requested) {
+        if (d != 20000 || n <= 0 || n > 16*d || !(requested > 0)
+                || n < .5*d*requested || n > 1.5*d*requested) return false;
+        for (int e : photo) {
+            if (u16(e) != 0x829a || u16(e+2) != 5 || u32(e+4) != 1) continue;
+            int p = checked(u32(e+8), 8);
+            int a = n, b = d;
+            while (b != 0) {
+                int remainder = a % b;
+                a = b;
+                b = remainder;
             }
+            put32(src, p, n/a);
+            put32(src, p+4, d/a);
+            return true;
         }
-        if(isoOffset>=0)result.append(" iso=").append(u16(isoOffset));
-        return result.toString();
+        return false;
     }
 
     private int u16(int p) {

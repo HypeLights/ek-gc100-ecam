@@ -3,7 +3,7 @@ package com.ecam.gc100;
 /** One meter sample and one decision for the HUD, exposure preview and still camera.
  * The iris is fixed wide open. Only shutter time and ISO are controllable. */
 final class ExposurePlanner {
-    static final int[] MM={23,28,35,42,52,64,78,93,116,143,175,214,263,322,394,483};
+    static final int[] MM={23,28,35,42,52,64,78,93,116,143,173,214,263,322,394,483};
     static final float[] APERTURE={2.8f,2.9f,3f,3.2f,3.4f,3.6f,3.8f,3.9f,4f,4.3f,4.6f,4.9f,5.2f,5.5f,5.7f,5.9f};
     static final int[] ISO={50,100,200,400,800,1600,3200,5000,10000};
     static final int[] FLOOR={0,-1,60,125,250,500};
@@ -45,6 +45,19 @@ final class ExposurePlanner {
         Meter(double sec,int iso,float iris,int zoom,long at){
             this.sec=sec;this.iso=iso;this.iris=iris;this.zoom=zoom;this.at=at;
         }
+        // The meter can alternate between adjacent stops (e.g. 1/15 and
+        // 1/20) even on a steady scene. Blend small changes in EV, reset
+        // immediately for new scenes, zoom steps and stale readings.
+        static Meter next(Meter prev,double sec,int iso,float iris,int zoom,long now){
+            if(prev!=null && prev.valid(zoom,now) && now-prev.at<700 && iso==prev.iso){
+                double change=Math.log(sec/prev.sec);
+                if(Math.abs(change)<.55){
+                    double weight=1-Math.exp(-Math.max(25,now-prev.at)/280.0);
+                    sec=prev.sec*Math.exp(weight*change);
+                }
+            }
+            return new Meter(sec,iso,iris,zoom,now);
+        }
         boolean valid(int step,long now){
             return sec>0 && sec<=16 && iso>0 && zoom==step && now>=at && now-at<=3000;
         }
@@ -83,6 +96,27 @@ final class ExposurePlanner {
         return m.iso*m.sec*leaf/excess;
     }
 
+    private static double effectiveIso(int iso){
+        return iso==20000?5000*2.5:iso==10000?5000*1.65:Math.min(5000,iso);
+    }
+
+    static boolean dim(Meter m){
+        return m!=null && m.iso>=200 && m.sec>=1.0/50;
+    }
+
+    // The wide-angle preview in dim light was 5-8 luma levels above the
+    // JPEG. The difference increased in deep shadows with a locked shutter.
+    // Keep this bounded correction out of the file and the EV meter.
+    static float previewEv(Meter m,Plan p){
+        if(p==null)return 0;
+        double ev=p.errorEv;
+        if(dim(m)){
+            ev-=.15*Math.max(0,1-m.zoom/4.0);
+            ev+=Math.max(-.65,Math.min(0,ev*.30));
+        }
+        return (float)ev;
+    }
+
     // tvHal=0 follows the scene, iso=0 permits auto ISO. The shutter floor
     // is a preference. The ISO limit is hard and the user's locks always win.
     static Plan plan(Meter m,int tvHal,int tvExtra,int iso,int floor,int ceiling){
@@ -94,7 +128,7 @@ final class ExposurePlanner {
                 double t=tvExtra>0?1.0/tvExtra:tvHal<18?LONG[tvHal]:1.0/SHORT[tvHal-18];
                 double wanted=target/t,best=Double.MAX_VALUE;
                 for(int step:ISO)if(step<=ceiling){
-                    double e=Math.abs(Math.log(step/wanted));
+                    double e=Math.abs(Math.log(effectiveIso(step)/wanted));
                     if(e<best){fixed=step;best=e;}
                 }
             }
@@ -110,11 +144,25 @@ final class ExposurePlanner {
                     selected=step;break;
                 }
             }
+            // In indoor light the GC100 shortened both 1/60 and 1/80 to 1/100.
+            // Where possible use the next native stop with the same exposure
+            // budget. Never override a lock or invoke digital gain for this.
+            double speed=selected/target;
+            if(dim(m) && floor>0 && speed>=59 && speed<=81 && selected<=1600 && selected*2<=ceiling)
+                selected*=2;
             if(selected/target>8000 && target*8000<100)selected=50;
         }
         // H10K describes the digital push, not a real ISO 10000 sensor.
-        double effective=selected==10000?5000*1.65:Math.min(5000,selected);
+        double effective=effectiveIso(selected);
         double t=target/effective;
+        // Avoid the observed 1/120 -> 1/100 rounding. Prefer native
+        // steps around that boundary, without crossing the requested floor.
+        if(iso==0 && floor>0 && floor<=100 && dim(m)){
+            double speed=1/t;
+            if(speed>100 && speed<=112)t=1.0/100;
+            else if(speed>112 && speed<=132)t=1.0/125;
+            else if(floor<=50 && speed>50 && speed<59)t=1.0/50;
+        }
         int hal=closestTv(t);
         int denom=t<=1.0/3?Math.min(8000,Math.max(3,(int)Math.round(1/t))):0;
         return new Plan(selected,hal,denom,target,iso==0?floor:0);

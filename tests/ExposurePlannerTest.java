@@ -23,6 +23,21 @@ public final class ExposurePlannerTest {
             check(ExposurePlanner.plan(m,46,8000,50,500,5000).denom==8000,"manual fast");
         }
         check(ExposurePlanner.plan(dark,0,0,400,500,100).sec==.5,"ISO priority");
+        Meter room=meter(1.0/15,400);
+        Plan indoor=auto(room,60,3200);
+        check(indoor.iso==3200 && indoor.denom==125 && Math.abs(indoor.errorEv)<.1,"avoid rounded indoor shutter");
+        check(auto(room,60,1600).iso==1600 && auto(room,60,1600).denom==60,"respect indoor ceiling");
+        check(ExposurePlanner.plan(room,31,0,1600,60,3200).timeText().equals("1/60"),"keep manual shutter");
+        check(ExposurePlanner.plan(meter(1,100),0,0,20000,0,400).denom==125,"digital ISO push");
+        check(ExposurePlanner.previewEv(room,indoor)<0,"indoor preview");
+        Meter blended=Meter.next(room,1.0/20,400,2.8f,0,300);
+        check(blended.sec>1.0/20 && blended.sec<room.sec,"smooth adjacent stops");
+        check(Meter.next(blended,.004,400,2.8f,0,400).sec==.004,"fast light change");
+        check(Meter.next(blended,.05,400,3.4f,4,400).sec==.05,"zoom resets filter");
+        check(Meter.next(blended,.05,400,2.8f,0,2000).sec==.05,"stale filter reset");
+        check(auto(room,125,3200).denom==120,"no extra slowdown below high floor");
+        check(auto(meter(1.0/30,100),60,3200).iso==200,"avoid daylight ISO increase");
+        check(ExposurePlanner.previewEv(bright,tv2)==(float)tv2.errorEv,"daylight preview unchanged");
         int count=0;
         for(int limit:new int[]{400,800,1600,3200,5000,10000})
         for(int floor:new int[]{0,40,60,125,250,500})

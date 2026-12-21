@@ -126,18 +126,20 @@ public class MainActivity extends Activity {
     private static final String[] XENON_SUBS = {"Rolling Shutter", "Native TTL Flash", "Rolling Strobe"};
     private static final String[] FLASH_PWR_LABELS = {"1/4", "1/2", "3/4", "FULL"};
 
-    private static final String[] TV_LABELS = {
-            "AUTO", "1/8000", "1/4000", "1/2000", "1/1000", "1/500", "1/250", "1/125",
-            "1/60", "1/30", "1/15", "1/4", "1\"", "4\"", "8\"", "16\""
-    };
-    private static final int[] TV_INDICES = {
-            0, 46, 46, 46, 43, 40, 37, 34,
-            31, 28, 25, 19, 13, 7, 4, 1
-    };
-    private static final int[] TV_ISPD_DENOM = {
-            0, 8000, 4000, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0
-    };
+    // Keep the two extended electronic speeds and expose every native stop.
+    private static final int[] LEGACY_TV_HAL={0,46,46,46,43,40,37,34,31,28,25,19,13,7,4,1};
+    private static final int TV_COUNT=SecCameraBridge.SHUTTER_TABLE.length+2;
+    private static final String[] TV_LABELS=new String[TV_COUNT];
+    private static final int[] TV_INDICES=new int[TV_COUNT], TV_ISPD_DENOM=new int[TV_COUNT];
+    static {
+        TV_LABELS[0]="AUTO";
+        TV_ISPD_DENOM[1]=8000;
+        TV_ISPD_DENOM[2]=4000;
+        for(int i=1;i<TV_COUNT;i++){
+            TV_INDICES[i]=TV_COUNT-Math.max(3,i);
+            TV_LABELS[i]=i<3?"1/"+TV_ISPD_DENOM[i]:SecCameraBridge.SHUTTER_TABLE[TV_INDICES[i]];
+        }
+    }
 
     private static final String[] FILM_SUBTITLES = {
             "Clean Std", "Doc Chrome", "Superia Neg", "Amber Bloom", "Soft Reala", "Vivid Slide", "Acros B&W+", "Halation 800T", "Olive & Slate", "Teal & Amber"
@@ -418,18 +420,19 @@ public class MainActivity extends Activity {
     private final Runnable zoomPollTask = new Runnable() {
         @Override public void run() {
             if (cam != null && (!"zoom-stop".equals(activeZoomAction) || settlePolls>0)) {
+                final boolean settled="zoom-stop".equals(activeZoomAction) && settlePolls==1;
+                if (settlePolls>0 && !busy.get()) settlePolls--;
                 camExec.execute(new Runnable() {
                     @Override public void run() {
                         if (cam != null && !busy.get()){
                             int step=cam.getCurrentZoomLevel();
                             updateZoomDisplay(step);
-                            if("zoom-stop".equals(activeZoomAction) && settlePolls==0)readFocal(cam,step);
+                            if(settled)readFocal(cam,step);
                         }
                     }
                 });
-                if (settlePolls>0) settlePolls--;
                 uiHandler.postDelayed(this, 150L);
-            }
+            } else settlePolls=0;
         }
     };
 
@@ -532,7 +535,8 @@ public class MainActivity extends Activity {
         timerIdx = clampIdx(sp.getInt("timer", 0), TIMER_SECS.length);
         steadyMode = clampIdx(sp.getInt("steady", 0), STEADY_LABELS.length);
         hiRes16Mp = sp.getBoolean("hires_16mp", true);
-        tvIdx = clampIdx(sp.getInt("tv_idx", 0), TV_LABELS.length);
+        int oldTv=clampIdx(sp.getInt("tv_idx",0),LEGACY_TV_HAL.length);
+        tvIdx=clampIdx(sp.getInt("tv_full_idx",oldTv<3?oldTv:TV_COUNT-LEGACY_TV_HAL[oldTv]),TV_COUNT);
         // SAFETY: Always default Xenon to OFF on cold launch so forgotten NIGHT flash
         // can never silently disable electronic rolling shutter in bright daylight!
         xenonMode = 0;
@@ -601,7 +605,7 @@ public class MainActivity extends Activity {
                 .putInt("timer", timerIdx)
                 .putInt("steady", steadyMode)
                 .putBoolean("hires_16mp", hiRes16Mp)
-                .putInt("tv_idx", tvIdx)
+                .putInt("tv_full_idx", tvIdx)
                 .putInt("xenon_mode", xenonMode)
                 .putInt("flash_pwr", flashPowerIdx)
                 .putBoolean("slit_v", slitVertical)
@@ -2192,7 +2196,7 @@ public class MainActivity extends Activity {
         ExposurePlanner.Plan p=currentPlan();
         if((mode&1)==0)tvIdx=0;
         else if(tvIdx==0){
-            tvIdx=8;
+            tvIdx=TV_COUNT-31; // 1/60 s
             double best=Double.MAX_VALUE;
             if(p!=null)for(int i=1;i<TV_LABELS.length;i++){
                 double diff=Math.abs(Math.log(ExposurePlanner.seconds(TV_LABELS[i])/p.sec));
@@ -2392,7 +2396,7 @@ public class MainActivity extends Activity {
         ExposurePlanner.Plan p=currentPlan();
         double err=p!=null?p.errorEv:0;
         glView.setNightGain(p!=null?p.push():still?ISO_NIGHT_GAIN[isoIdx]:1f);
-        glView.setPreviewEv((float)err);
+        glView.setPreviewEv(ExposurePlanner.previewEv(reading(),p));
         boolean video=currentMode==MODE_VIDEO;
         dockLblTv.setText(video?"VIDEO":tv?"Tv LOCK":p!=null&&p.belowFloor?"ISO LIMIT":"SHUTTER");
         dockValTv.setText(video?(videoRecorder.isRecording()?"REC":"1080p"):p!=null?p.timeText():tv?TV_LABELS[tvIdx]:liveShutter);
@@ -2690,7 +2694,8 @@ public class MainActivity extends Activity {
                     cam=c;
                     c.setShutterSoundEnable(shutterSound);
                     c.setZoomStepListener(new SecCameraBridge.ZoomLevelListener() {
-                        @Override public void onZoomLevel(int level) { if(cam==c) updateZoomDisplay(level); }
+                        @Override public void onZoomLevel(int level) { // This callback reports motion status, not the lens position.
+                            if(cam==c) scheduleZoomReadback(); }
                     });
                     c.setTelemetryListener(new SecCameraBridge.TelemetryListener() {
                         @Override public void onTelemetry(String shutterStr, float fNum, int iso, float lv, int p1, int p2) {
@@ -2700,7 +2705,7 @@ public class MainActivity extends Activity {
                             if(now<acceptMeterAt)return;
                             double sec=ExposurePlanner.seconds(shutterStr);
                             if(sec<=0 || iso<=0)return;
-                            meter=new ExposurePlanner.Meter(sec,iso,fNum,currentZoomLevel,now);
+                            meter=ExposurePlanner.Meter.next(meter,sec,iso,fNum,currentZoomLevel,now);
                             liveShutter = shutterStr;
                             if (fNum >= 2.0f && fNum <= 16.0f) liveFNum = fNum;
                             liveAutoIso = iso;
@@ -3231,6 +3236,7 @@ public class MainActivity extends Activity {
         });
 
         uiHandler.removeCallbacks(zoomPollTask);
+        settlePolls=0;
         if (!"zoom-stop".equals(act)) uiHandler.postDelayed(zoomPollTask, 115L);
         else scheduleZoomReadback();
     }
@@ -3242,9 +3248,12 @@ public class MainActivity extends Activity {
 
     private void scheduleZoomReadback(){
         uiHandler.post(new Runnable(){public void run(){
-            uiHandler.removeCallbacks(zoomPollTask);
-            settlePolls=10;
-            uiHandler.postDelayed(zoomPollTask,120);
+            if(cam==null || !"zoom-stop".equals(activeZoomAction))return;
+            if(settlePolls==0){
+                uiHandler.removeCallbacks(zoomPollTask);
+                uiHandler.postDelayed(zoomPollTask,80);
+            }
+            settlePolls=6;
         }});
     }
 
@@ -3409,10 +3418,6 @@ public class MainActivity extends Activity {
 
     private void capturePhoto() {
         if (!busy.compareAndSet(false, true)) return;
-        final int shot=++shotId;
-        awaitingPreview=true;
-        thumbView.invalidate();
-        reviewRequested=false;
         final long pressed=android.os.SystemClock.elapsedRealtime();
         final boolean use16Mp = hiRes16Mp;
         final boolean useSteady = (steadyMode == 1) || (steadyMode == 0 && currentZoomLevel >= 7);
@@ -3424,10 +3429,15 @@ public class MainActivity extends Activity {
         final int tint = bwTint;
         final int lockedTvIdx = tvIdx;
         final int lockedIsoIdx = isoIdx;
+        final int lockedZoom=currentZoomLevel;
         final ExposurePlanner.Plan lockedPlan=currentPlan();
         if(use16Mp && xMode==0 && lockedPlan==null){
-            busy.set(false); awaitingPreview=false; thumbView.invalidate(); showToast("Waiting for a fresh meter reading"); return;
+            busy.set(false); showToast("Waiting for a fresh meter reading"); return;
         }
+        final int shot=++shotId;
+        awaitingPreview=true;
+        thumbView.invalidate();
+        reviewRequested=false;
         final int lockedIspdIso = ISO_ISPD_BOOST[lockedIsoIdx];
         final float lockedNightGain = ISO_NIGHT_GAIN[lockedIsoIdx];
         final int lockedExifIso = ISO_EXIF_OVERRIDE[lockedIsoIdx];
@@ -3443,6 +3453,15 @@ public class MainActivity extends Activity {
                 boolean holderNotSubmitted=true;
                 try {
                     final long entered=android.os.SystemClock.elapsedRealtime();
+                    if(lockedPlan!=null){
+                        int step=cam.getCurrentZoomLevel();
+                        if(step>=0 && step!=lockedZoom){
+                            updateZoomDisplay(step);
+                            failedShot(shot,null);
+                            showToast("Zoom changed — wait for the meter");
+                            return;
+                        }
+                    }
                     GyroSteadyTrigger.Result steadyRes = null;
                     if (useSteady && gyroTrigger.isAvailable()) {
                         steadyRes = gyroTrigger.waitForSteadyValley(0.85f, steadyBudget);
@@ -3550,7 +3569,7 @@ public class MainActivity extends Activity {
                         try { procExec.execute(ImageProcessor.PREPARE_SAVE); }
                         catch (RuntimeException ignored) { /* Save path can initialize lazily. */ }
                     }
-                    long timeoutMs = (use16Mp && (lockedTvIdx >= 12 || lockedPlan!=null && lockedPlan.sec>=1)) ? 24000L : 8000L;
+                    long timeoutMs = (use16Mp && (lockedTvIdx>0 && TV_INDICES[lockedTvIdx]<=13 || lockedPlan!=null && lockedPlan.sec>=1)) ? 24000L : 8000L;
                     latch.await(timeoutMs, TimeUnit.MILLISECONDS);
                     final long dt = System.currentTimeMillis() - t0;
 
@@ -3565,9 +3584,18 @@ public class MainActivity extends Activity {
                         showToast("Capture timed out · try again");
                     } else {
                         final GyroSteadyTrigger.Result sRes = steadyRes;
-                        final String expTag=lockedPlan==null?"":" "+lockedPlan.timeText()+" ISO"+lockedPlan.isoText();
-                        JpegMetadata exif=JpegMetadata.read(jpeg);
-                        if(exif!=null && use16Mp)Log.i("ECamMeter",exif.exposureSummary()+" sensor="+cam.imageTimeNum()+"/"+cam.imageTimeDen()+" eq="+cam.equivalentMm());
+                        String actual="";
+                        if(lockedPlan!=null){
+                            String time=lockedPlan.timeText();
+                            JpegMetadata exif=JpegMetadata.read(jpeg);
+                            int n=cam.imageTimeNum(),d=cam.imageTimeDen();
+                            boolean verified=exif!=null && exif.useSensorTime(n,d,lockedPlan.sec);
+                            if(verified && Math.abs(n/(d*lockedPlan.sec)-1)>.04)
+                                time=n*2<=d?"1/"+Math.round((double)d/n):String.format(Locale.US,"%.2f\"", (double)n/d);
+                            Log.i("ECamMeter","sensor="+n+"/"+d+" verified="+verified);
+                            actual=" "+time+" ISO"+lockedPlan.isoText();
+                        }
+                        final String expTag=actual;
                         final float finalNightGain = effNightGain;
                         final int finalExifIso = effExifIso;
                         final boolean graded = FilmLooks.needsCpuPass(look, grain, tone, finalNightGain);

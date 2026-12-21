@@ -58,7 +58,7 @@ Both outputs matched the Java encoder byte for byte. These are individual runs. 
 
 ## Build on Windows
 
-**Target** · Samsung EK-GC100 running Android 4.1.2 (API 16) with Samsung camera libraries. The package is `com.ecam.gc100`. The [v11.0 tag](https://github.com/HypeLights/ek-gc100-ecam/tree/v11.0) preserves the tested source. v11.2 is the build currently installed on the test camera. v11.3 adds the viewfinder refinements described above; it passed local checks and still needs on-camera validation.
+**Target** · Samsung EK-GC100 running Android 4.1.2 (API 16) with Samsung camera libraries. The package is `com.ecam.gc100`. The [v11.0 tag](https://github.com/HypeLights/ek-gc100-ecam/tree/v11.0) preserves the tested source. v11.2 is the build currently installed on the test camera. v11.3 adds the viewfinder refinements described above and steadier metering; it passed local checks and still needs on-camera validation.
 
 Install Android Studio with its bundled JBR, Android SDK Platform 36 and Build Tools 36.0.0. Run the following in PowerShell from the repository root.
 
@@ -76,15 +76,16 @@ $env:ECAM_ZIG = 'C:\tools\zig-0.13.0\zig.exe'
 <details>
 <summary><strong>Run the offline color and shutter tests</strong></summary>
 
-With a JDK on your PATH, run these from the repository root. The tests cover interpolation, tone ramps, grain continuity across strips, repeated shutter events, app handoff, exposure planning and the electronic level's orientation.
+With a JDK on your PATH, run these from the repository root. The tests cover interpolation, tone ramps, grain continuity across strips, repeated shutter events, app handoff, exposure planning, EXIF shutter time and the electronic level's orientation.
 
 ```powershell
 New-Item -ItemType Directory -Force build/test-classes
-javac -d build/test-classes src/main/java/com/ecam/gc100/FilmCube.java src/main/java/com/ecam/gc100/LaunchGate.java src/main/java/com/ecam/gc100/Horizon.java src/main/java/com/ecam/gc100/ExposurePlanner.java tests/FilmCubeTest.java tests/LaunchGateTest.java tests/HorizonTest.java tests/ExposurePlannerTest.java
+javac -d build/test-classes src/main/java/com/ecam/gc100/FilmCube.java src/main/java/com/ecam/gc100/LaunchGate.java src/main/java/com/ecam/gc100/Horizon.java src/main/java/com/ecam/gc100/ExposurePlanner.java src/main/java/com/ecam/gc100/JpegMetadata.java tests/FilmCubeTest.java tests/LaunchGateTest.java tests/HorizonTest.java tests/ExposurePlannerTest.java tests/JpegMetadataTest.java
 java -cp build/test-classes com.ecam.gc100.FilmCubeTest
 java -cp build/test-classes com.ecam.gc100.LaunchGateTest
 java -cp build/test-classes com.ecam.gc100.HorizonTest
 java -cp build/test-classes com.ecam.gc100.ExposurePlannerTest
+java -cp build/test-classes com.ecam.gc100.JpegMetadataTest
 ```
 
 </details>
