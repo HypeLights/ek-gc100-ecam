@@ -216,7 +216,7 @@ public class SecCameraBridge {
             String s = getParam(p, "curr_zoom_level");
             if (s != null) return Integer.parseInt(s.trim());
         } catch (Throwable ignored) {}
-        return 0;
+        return -1;
     }
 
     public void setZoomStepListener(final ZoomLevelListener listener) {
@@ -382,6 +382,15 @@ public class SecCameraBridge {
 
     /** Reads a single live I2C register byte from the Fujitsu M-9MO ISP (-1 on error). */
     public int readIspReg(int category, int sub) {
+        return readValue(category,sub,1);
+    }
+
+    // Samsung m9mo_get_exif reads these words from the lens controller.
+    int equivalentMm(){return readValue(0x0a,0x13,2);}
+    int imageTimeNum(){return readValue(7,0,4);}
+    int imageTimeDen(){return readValue(7,4,4);}
+
+    private int readValue(int category,int sub,int length) {
         try {
             if (!ispdDir.exists()) ispdDir.mkdirs();
             if (ispdResFile.exists()) ispdResFile.delete();
@@ -390,16 +399,22 @@ public class SecCameraBridge {
             cmd[2] = (byte) HEX[(category >> 4) & 0xF]; cmd[3] = (byte) HEX[category & 0xF];
             cmd[4] = ' ';
             cmd[5] = (byte) HEX[(sub >> 4) & 0xF]; cmd[6] = (byte) HEX[sub & 0xF];
-            cmd[7] = ' '; cmd[8] = '0'; cmd[9] = '1';
+            cmd[7] = ' '; cmd[8] = '0'; cmd[9] = (byte)('0'+length);
             FileOutputStream fos = new FileOutputStream(ispdCmdFile);
             fos.write(cmd);
             fos.close();
             mSendISPD.invoke(cam, 9000, 0, 0);
             if (!ispdResFile.exists()) return -1;
             FileInputStream fis = new FileInputStream(ispdResFile);
-            int b = fis.read();
-            fis.close();
-            return b;
+            try {
+                int value=0;
+                for(int i=0;i<length;i++){
+                    int next=fis.read();
+                    if(next<0)return -1;
+                    value=(value<<8)|next;
+                }
+                return value;
+            } finally {fis.close();}
         } catch (Throwable ignored) {
             return -1;
         }
@@ -458,10 +473,10 @@ public class SecCameraBridge {
         setParameters(p2);
 
         if (exactDenom > 0) {
-            setElectronicShutterDenominator(exactDenom);
+            if(!setElectronicShutterDenominator(exactDenom))throw new IllegalStateException("Shutter override failed");
         }
         if (ispdIsoOverride > 0) {
-            setElectronicIsoValue(ispdIsoOverride);
+            if(!setElectronicIsoValue(ispdIsoOverride))throw new IllegalStateException("ISO override failed");
         }
     }
 

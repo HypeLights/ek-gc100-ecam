@@ -114,8 +114,8 @@ if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 # 7. Sign with v1 (required for Android 4.1.2) + v2
 $releasesDir = "$proj\releases"
 New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
-$outApk = "$distDir\GC100-ECam-v11.1.apk"
-$relApk = "$releasesDir\GC100-ECam-v11.1.apk"
+$outApk = "$distDir\GC100-ECam-v11.3.apk"
+$relApk = "$releasesDir\GC100-ECam-v11.3.apk"
 & "$bt\apksigner.bat" sign `
     --ks $ks `
     --ks-pass pass:android `

@@ -57,8 +57,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * GC100 E-Cam viewfinder: 16 MP electronic rolling shutter, film recipes and 1080p video.
  *
  * UI principles (Fujifilm and Canon inspired):
- *  - Quiet by default: values show in white; anything you have overridden turns amber.
- *  - One touch to change, one hold to reset: dock segments, Q tiles and Pro chips.
+ *  - Quiet by default: automatic values keep their usual colors; anything you have
+ *    changed from its default turns amber.
+ *  - One touch to change, one hold to reset: dock readouts, Q tiles and Pro chips.
  *  - Only the EV readout scrubs exposure; other readouts are tap-only.
  *  - INFO cycles Standard, Pro (your chosen guides: grid, level, histogram, EV scale,
  *    center mark) and Clean. Status that needs attention (timer, low battery) appears
@@ -98,16 +99,7 @@ public class MainActivity extends Activity {
 
     private static final String[] MODE_SHORT = {"16MP", "VIDEO", "RAPID", "2X", "SLIT"};
 
-    private static final int[] ZOOM_RATIOS = {
-            100, 120, 150, 180, 220, 280, 340, 400,
-            500, 610, 750, 940, 1140, 1390, 1790, 2100
-    };
-    private static final int[] PRIME_STEPS = {0, 2, 4, 6, 10, 15}; // 23, 35, 50, 78, 173, 483mm
-    /** Real physical wide-open aperture across the 16 EK-GC100 optical zoom steps (f/2.8 -> f/5.9) */
-    private static final float[] WIDE_OPEN_F = {
-            2.8f, 3.0f, 3.2f, 3.4f, 3.6f, 3.7f, 3.8f, 3.9f,
-            4.0f, 4.3f, 4.6f, 4.9f, 5.2f, 5.5f, 5.7f, 5.9f
-    };
+    private static final int[] PRIME_STEPS = {0, 2, 4, 6, 10, 15};
 
     private static final String[] ISO_VALS = {
             "auto", "50", "100", "200", "400", "800", "1600", "3200", "5000", "H10K", "H20K"
@@ -165,9 +157,9 @@ public class MainActivity extends Activity {
     private static final int[] SHARP_REGS = {1, 3, 5};
     private static final String[] MIN_TV_LABELS = {"OFF", "1/f AUTO", "1/60", "1/125", "1/250", "1/500"};
     private static final String[] MIN_TV_SHORT = {"OFF", "1/f", "1/60", "1/125", "1/250", "1/500"};
-    private static final int[] MIN_TV_DENOMS = {0, -1, 60, 125, 250, 500};
-    private static final String[] MAX_ISO_LABELS = {"3200", "5000", "H10K"};
-    private static final int[] MAX_ISO_VALS = {3200, 5000, 10000};
+    private static final String[] PROGRAMS={"AUTO","Tv","ISO","M"};
+    private static final String[] MAX_ISO_LABELS = {"3200", "5000", "H10K", "400", "800", "1600"};
+    private static final int[] MAX_ISO_VALS = {3200, 5000, 10000, 400, 800, 1600};
 
     private static final int TRAY_NONE = 0;
     private static final int TRAY_FILM = 1;
@@ -176,6 +168,7 @@ public class MainActivity extends Activity {
     private static final int TRAY_EV = 4;
     private static final int TRAY_WB = 5;
     private static final int TRAY_FLASH = 6;
+    private static final int TRAY_EXPOSURE = 7;
 
     private static final int PIC16_W = 4608, PIC16_H = 3456;
     private static final int PIC4_W = 2304, PIC4_H = 1728;
@@ -265,7 +258,8 @@ public class MainActivity extends Activity {
     private LinearLayout bottomDock;
     private TextView dockLblTv, dockValTv;
     private TextView dockLblFnum, dockValFnum;
-    private TextView dockValIso, dockValEv, dockValFocal;
+    private TextView dockValIso, dockValEv, dockValFocal, dockLblEv;
+    private float displayEv;
     private float dockSwipeDownX = 0f, dockSwipeDownY = 0f;
     private int dockSwipeStartEv = 0;
     private boolean dockSwiped = false;
@@ -307,7 +301,7 @@ public class MainActivity extends Activity {
     private boolean vfDismissGesture = false;
 
     // Camera engine state
-    private SecCameraBridge cam;
+    private volatile SecCameraBridge cam;
     private volatile SurfaceTexture boundSurfaceTexture;
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final AtomicBoolean focusBusy = new AtomicBoolean(false);
@@ -315,7 +309,13 @@ public class MainActivity extends Activity {
     private volatile long focusLockUntilMs = 0L;
 
     private int curPrevW = 960, curPrevH = 720, curPrevFps = 30;
-    private int currentZoomLevel = 0;
+    private volatile int currentZoomLevel = 0;
+    private volatile ExposurePlanner.Meter meter;
+    private volatile long acceptMeterAt;
+    private final int[] equivalentMm=ExposurePlanner.MM.clone();
+
+    private int settlePolls;
+    private int lastLoggedStep=-1;
 
     // Live M-9MO telemetry
     private volatile String liveShutter = "--";
@@ -417,13 +417,18 @@ public class MainActivity extends Activity {
 
     private final Runnable zoomPollTask = new Runnable() {
         @Override public void run() {
-            if (!"zoom-stop".equals(activeZoomAction) && cam != null) {
+            if (cam != null && (!"zoom-stop".equals(activeZoomAction) || settlePolls>0)) {
                 camExec.execute(new Runnable() {
                     @Override public void run() {
-                        if (cam != null) updateZoomDisplay(cam.getCurrentZoomLevel());
+                        if (cam != null && !busy.get()){
+                            int step=cam.getCurrentZoomLevel();
+                            updateZoomDisplay(step);
+                            if("zoom-stop".equals(activeZoomAction) && settlePolls==0)readFocal(cam,step);
+                        }
                     }
                 });
-                uiHandler.postDelayed(this, 115L);
+                if (settlePolls>0) settlePolls--;
+                uiHandler.postDelayed(this, 150L);
             }
         }
     };
@@ -808,7 +813,7 @@ public class MainActivity extends Activity {
         proStatusPill.setGravity(Gravity.CENTER_VERTICAL);
         proStatusPill.setBackgroundDrawable(makeGlassPill(24, false));
 
-        proChipAf = makeMiniStatusChip("CAF", Color.WHITE);
+        proChipAf = makeMiniStatusChip("CAF", MINT);
         proChipAf.setTextSize(13f);
         proChipAf.setPadding(18, 0, 14, 0);
         proChipAf.setGravity(Gravity.CENTER);
@@ -905,7 +910,7 @@ public class MainActivity extends Activity {
             }
         }, new Runnable() {
             @Override public void run() {
-                if (currentMode == MODE_PHOTO && hiRes16Mp && tvIdx != 0) selectShutterSpeed(0);
+                if (stillControls() && tvIdx != 0) { selectShutterSpeed(0); showToast("Shutter auto"); }
             }
         }, false);
 
@@ -913,27 +918,32 @@ public class MainActivity extends Activity {
         dockLblFnum = (TextView) segF.getChildAt(0);
         dockValFnum = (TextView) segF.getChildAt(1);
         attachDockControl(segF, new Runnable() {
-            @Override public void run() { showToast("Aperture is fixed wide open"); }
-        }, null, false);
+            @Override public void run() { if (stillControls()) toggleTray(TRAY_EXPOSURE); else showToast("Fixed wide-open iris"); }
+        }, new Runnable() {
+            @Override public void run() { if (stillControls() && program() != 0) selectProgram(0); }
+        }, false);
 
         LinearLayout segIso = makeDockTwoLine("ISO", "100", Color.WHITE, 15.5f);
         dockValIso = (TextView) segIso.getChildAt(1);
         attachDockControl(segIso, new Runnable() {
             @Override public void run() { toggleTray(TRAY_ISO); }
         }, new Runnable() {
-            @Override public void run() { if (isoIdx != 0) { selectIso(0); showToast("ISO auto"); } }
+            @Override public void run() { if (isoIdx != 0 && !busy.get()) { selectIso(0); showToast("ISO auto"); } }
         }, false);
 
         LinearLayout segEv = makeDockTwoLine("EV", "0.0", Color.WHITE, 15.5f);
         dockValEv = (TextView) segEv.getChildAt(1);
+        dockLblEv = (TextView) segEv.getChildAt(0);
         // EV is the only dock control that scrubs: drag sideways, hold to zero
         attachDockControl(segEv, new Runnable() {
-            @Override public void run() { toggleTray(TRAY_EV); }
+            @Override public void run() { if (isManual()) toggleTray(TRAY_EXPOSURE); else toggleTray(TRAY_EV); }
         }, new Runnable() {
-            @Override public void run() { if (currentEv != 0) { setEv(0); showToast("EV 0"); } }
+            @Override public void run() {
+                if (currentEv != 0 && !isManual() && !busy.get()) { setEv(0); showToast("EV 0"); }
+            }
         }, true);
 
-        LinearLayout segMm = makeDockTwoLine("FOCAL", "23mm", CYAN, 15.5f);
+        LinearLayout segMm = makeDockTwoLine("35mm EQ", "23mm", CYAN, 15.5f);
         dockValFocal = (TextView) segMm.getChildAt(1);
         attachDockControl(segMm, new Runnable() {
             @Override public void run() { jumpNextPrimeFocal(); }
@@ -1149,6 +1159,10 @@ public class MainActivity extends Activity {
         // Big Sculpted Q Pill (88x56px, Canon Amber Gradient!)
         qBtn = makePillButton("Q", AMBER, Color.BLACK, 21f);
         qBtn.setBackgroundDrawable(makeAmberPill(18));
+        qBtn.setGravity(Gravity.CENTER);
+        qBtn.setIncludeFontPadding(false);
+        qBtn.setSingleLine(true);
+        qBtn.setPadding(0,0,0,4);
         qBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closeTray();
@@ -1295,7 +1309,9 @@ public class MainActivity extends Activity {
         });
         qValTv = (TextView) tileTv.getChildAt(1);
         attachTileReset(tileTv, new Runnable() {
-            @Override public void run() { selectShutterSpeed(0); }
+            @Override public void run() {
+                if (stillControls() && tvIdx != 0) { selectShutterSpeed(0); showToast("Shutter auto"); }
+            }
         });
 
         tileIso = makeBigTile(row1, "ISO", "AUTO", true, new View.OnClickListener() {
@@ -1303,7 +1319,7 @@ public class MainActivity extends Activity {
         });
         qValIso = (TextView) tileIso.getChildAt(1);
         attachTileReset(tileIso, new Runnable() {
-            @Override public void run() { selectIso(0); showToast("ISO auto"); }
+            @Override public void run() { if (isoIdx != 0 && !busy.get()) { selectIso(0); showToast("ISO auto"); } }
         });
 
         tileWb = makeBigTile(row1, "WHITE BAL", "AWB", false, new View.OnClickListener() {
@@ -1331,7 +1347,7 @@ public class MainActivity extends Activity {
         });
         qValXenon = (TextView) tileXenon.getChildAt(1);
         attachTileReset(tileXenon, new Runnable() {
-            @Override public void run() { setXenonMode(0); }
+            @Override public void run() { if (xenonMode != 0) setXenonMode(0); }
         });
 
         tileSteady = makeBigTile(row2, "GYRO STEADY", "AUTO", true, new View.OnClickListener() {
@@ -1587,6 +1603,7 @@ public class MainActivity extends Activity {
     }
 
     private void openTray(int which) {
+        if ((which==TRAY_FLASH || which==TRAY_TV || which==TRAY_EXPOSURE) && !stillControls()) return;
         boolean wasHidden = (activeTray == TRAY_NONE);
         activeTray = which;
         trayItems.removeAllViews();
@@ -1695,9 +1712,18 @@ public class MainActivity extends Activity {
                 lp.rightMargin = 10;
                 trayItems.addView(card, lp);
             }
+        } else if (which == TRAY_EXPOSURE) {
+            trayTitle.setText("EXPOSURE   /   APERTURE FIXED WIDE OPEN");
+            String[] labels={"AUTO","SHUTTER","ISO LOCK","MANUAL"};
+            for(int i=0;i<4;i++){
+                final int index=i;
+                addDialStopCard(labels[i],program()==i,228,new View.OnClickListener(){
+                    public void onClick(View v){ selectProgram(index); }
+                });
+            }
         } else if (which == TRAY_TV) {
             configureAutoIsoFloorHeaderButtons(TRAY_TV);
-            trayTitle.setText("SHUTTER Tv  •  ANTI-BLUR FLOOR");
+            trayTitle.setText(PROGRAMS[program()]+"  /  SHUTTER");
             activeIdx = tvIdx;
             for (int i = 0; i < TV_LABELS.length; i++) {
                 final int idx = i;
@@ -1707,9 +1733,9 @@ public class MainActivity extends Activity {
             }
         } else if (which == TRAY_ISO) {
             configureAutoIsoFloorHeaderButtons(TRAY_ISO);
-            trayTitle.setText("ISO SENSITIVITY  (HW MAX 5000)");
+            trayTitle.setText(stillControls()?PROGRAMS[program()]+"  /  ISO":"ISO");
             activeIdx = isoIdx;
-            for (int i = 0; i < ISO_VALS.length; i++) {
+            for (int i = 0; i < (stillControls()?ISO_VALS.length:8); i++) {
                 final int idx = i;
                 addDialStopCard(ISO_VALS[i].toUpperCase(Locale.US), i == isoIdx, 120, new View.OnClickListener() {
                     @Override public void onClick(View v) { selectIso(idx); openTray(TRAY_ISO); }
@@ -1824,7 +1850,7 @@ public class MainActivity extends Activity {
             bottomTray.setVisibility(View.VISIBLE);
         }
 
-        final int scrollTarget = Math.max(0, activeIdx * (which==TRAY_FILM?170:124) - 320);
+        final int scrollTarget = Math.max(0, activeIdx * (which==TRAY_FILM?170:which==TRAY_TV?128:which==TRAY_ISO?130:124) - 320);
         trayScroll.post(new Runnable() {
             @Override public void run() { trayScroll.smoothScrollTo(scrollTarget, 0); }
         });
@@ -1842,7 +1868,7 @@ public class MainActivity extends Activity {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(active ? Color.BLACK : Color.WHITE);
-        tv.setTextSize(15.5f);
+        tv.setTextSize(widthPx>200?13.5f:15.5f);
         tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tv.setSingleLine(true);
         tv.setGravity(Gravity.CENTER);
@@ -2157,29 +2183,60 @@ public class MainActivity extends Activity {
         syncPreviewFeed();
     }
 
+    private boolean stillControls(){return currentMode==MODE_PHOTO && hiRes16Mp;}
+    private int program(){return (tvIdx>0?1:0)+(isoIdx>0?2:0);}
+    private boolean isManual(){return stillControls() && program()==3;}
+
+    private void selectProgram(int mode){
+        if (!stillControls() || busy.get()) return;
+        ExposurePlanner.Plan p=currentPlan();
+        if((mode&1)==0)tvIdx=0;
+        else if(tvIdx==0){
+            tvIdx=8;
+            double best=Double.MAX_VALUE;
+            if(p!=null)for(int i=1;i<TV_LABELS.length;i++){
+                double diff=Math.abs(Math.log(ExposurePlanner.seconds(TV_LABELS[i])/p.sec));
+                if(diff<best){best=diff;tvIdx=i;}
+            }
+        }
+        if((mode&2)==0)isoIdx=0;
+        else if(isoIdx==0){
+            isoIdx=4;
+            if(p!=null)for(int i=1;i<=9;i++)if(isoNumber(i)==p.iso)isoIdx=i;
+        }
+        if(mode==0 || mode==3)currentEv=0;
+        if(mode==0 && xenonMode!=0)setXenonMode(0);
+        closeTray();
+        exposureChanged();
+        showToast(new String[]{"AUTO  ·  Both controls follow the scene","Tv  ·  Choose shutter, ISO follows","ISO  ·  Choose ISO, shutter follows","M  ·  Shutter and ISO locked"}[mode]);
+    }
+
     private void configureAutoIsoFloorHeaderButtons(final int reopenTray) {
-        trayBtn1.setVisibility(View.VISIBLE);
-        trayBtn1.setText("MIN Tv: " + MIN_TV_LABELS[minTvIdx]);
-        trayBtn1.setTextColor(minTvIdx > 0 ? MINT : Color.WHITE);
-        trayBtn1.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                minTvIdx = (minTvIdx + 1) % MIN_TV_LABELS.length;
-                savePrefs();
-                refreshAllUi();
-                openTray(reopenTray);
-                showToast("Minimum shutter: " + MIN_TV_LABELS[minTvIdx]);
+        if(!stillControls())return;
+        trayActionBtn.setVisibility(View.VISIBLE);
+        trayActionBtn.setText("MODE");
+        trayActionBtn.setTextColor(GOLD);
+        trayActionBtn.setOnClickListener(new View.OnClickListener(){
+            public void onClick(View v){openTray(TRAY_EXPOSURE);}
+        });
+        if(xenonMode!=0 || isoIdx!=0)return;
+        trayBtn1.setVisibility(tvIdx==0?View.VISIBLE:View.GONE);
+        trayBtn1.setText("MIN Tv  " + MIN_TV_LABELS[minTvIdx]);
+        trayBtn1.setTextColor(minTvIdx>0?MINT:Color.WHITE);
+        trayBtn1.setOnClickListener(new View.OnClickListener(){
+            public void onClick(View v){
+                minTvIdx=(minTvIdx+1)%MIN_TV_LABELS.length;
+                savePrefs();refreshAllUi();openTray(reopenTray);
+                showToast(minTvIdx==0?"Camera metering":"Shutter may slow at the ISO limit");
             }
         });
         trayBtn2.setVisibility(View.VISIBLE);
-        trayBtn2.setText("MAX ISO: " + MAX_ISO_LABELS[maxAutoIsoIdx]);
-        trayBtn2.setTextColor(maxAutoIsoIdx > 0 ? AMBER : Color.WHITE);
-        trayBtn2.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                maxAutoIsoIdx = (maxAutoIsoIdx + 1) % MAX_ISO_LABELS.length;
-                savePrefs();
-                refreshAllUi();
-                openTray(reopenTray);
-                showToast("Auto ISO limit: " + MAX_ISO_LABELS[maxAutoIsoIdx]);
+        trayBtn2.setText("MAX ISO  " + MAX_ISO_LABELS[maxAutoIsoIdx]);
+        trayBtn2.setTextColor(AMBER);
+        trayBtn2.setOnClickListener(new View.OnClickListener(){
+            public void onClick(View v){
+                maxAutoIsoIdx=(maxAutoIsoIdx+1)%MAX_ISO_LABELS.length;
+                savePrefs();refreshAllUi();openTray(reopenTray);
             }
         });
     }
@@ -2226,12 +2283,12 @@ public class MainActivity extends Activity {
 
         // Floating Exposure Dock
         updateDockTelemetry();
-        dockValEv.setText(currentEv == 0 ? "0.0" : String.format(Locale.US, "%+.1f", currentEv / 3f));
-        dockValEv.setTextColor(currentEv == 0 ? Color.WHITE : AMBER);
-        int mm = Math.round(23f * ZOOM_RATIOS[currentZoomLevel] / 100f);
-        dockValFocal.setText(mm + "mm");
+        boolean still=stillControls();
+        topFlashPill.setVisibility(still?View.VISIBLE:View.GONE);
+        tileXenon.setVisibility(still?View.VISIBLE:View.GONE);
+        tileTv.setEnabled(still);
+        tileTv.setAlpha(still?1f:.55f);
 
-        // Top Main-Screen Flash Pill (custom crisp vector bolt + state)
         boolean flashOn = (xenonMode > 0);
         topFlashPill.setBackgroundDrawable(makeGlassPill(24, flashOn));
         topFlashIcon.setFlashState(xenonMode);
@@ -2245,9 +2302,9 @@ public class MainActivity extends Activity {
         topTimerPill.setText("SELF " + ts0 + "s");
         topTimerPill.setVisibility(ts0 > 0 ? View.VISIBLE : View.GONE);
 
-        // Pro shortcuts: white when default, amber when you've overridden it
+        // Pro shortcuts: usual colors at default, amber once you've changed them
         proChipAf.setText(AF_LABELS[afModeIdx]);
-        proChipAf.setTextColor(afModeIdx == 0 ? Color.WHITE : AMBER);
+        proChipAf.setTextColor(afModeIdx == 0 ? MINT : AMBER);
         boolean wbChanged = wbIdx > 0 || wbShiftAB != 0 || wbShiftGM != 0;
         String wbShiftStr = (wbShiftAB == 0 && wbShiftGM == 0) ? "" : (" " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
         proChipWb.setText(WB_LABELS[wbIdx] + wbShiftStr);
@@ -2278,17 +2335,18 @@ public class MainActivity extends Activity {
 
         // Q Dashboard tiles + subtle amber active override glow!
         setTileState(tileLook, qValLook, FilmLooks.LOOK_NAMES[currentLook], currentLook != 0, currentLook != 0 ? AMBER : Color.WHITE);
-        String tvTileVal = (tvIdx > 0) ? TV_LABELS[tvIdx] : (minTvIdx > 0 ? ("AUTO ≥" + MIN_TV_SHORT[minTvIdx]) : "AUTO");
-        setTileState(tileTv, qValTv, tvTileVal, tvIdx > 0 || minTvIdx > 0, tvIdx > 0 ? AMBER : (minTvIdx > 0 ? MINT : Color.WHITE));
-        String isoTileVal = (isoIdx == 0 && minTvIdx > 0) ? ("AUTO ≤" + MAX_ISO_LABELS[maxAutoIsoIdx]) : ISO_VALS[isoIdx].toUpperCase(Locale.US);
-        setTileState(tileIso, qValIso, isoTileVal, isoIdx > 0, isoIdx > 0 ? AMBER : Color.WHITE);
+        boolean limits=still && isoIdx==0 && xenonMode==0;
+        String tvTileVal=!still?"AUTO":tvIdx>0?TV_LABELS[tvIdx]:limits && minTvIdx>0?"MIN "+MIN_TV_SHORT[minTvIdx]:"AUTO";
+        setTileState(tileTv,qValTv,tvTileVal,still && tvIdx>0,still && tvIdx>0?AMBER:MINT);
+        String isoTileVal=limits?"MAX "+MAX_ISO_LABELS[maxAutoIsoIdx]:ISO_VALS[isoIdx].toUpperCase(Locale.US);
+        setTileState(tileIso,qValIso,isoTileVal,isoIdx>0,isoIdx>0?AMBER:MINT);
         boolean wbMod = wbIdx > 0 || wbShiftAB != 0 || wbShiftGM != 0;
         String wbTileVal = (wbShiftAB == 0 && wbShiftGM == 0)
                 ? WB_LABELS[wbIdx] : (WB_LABELS[wbIdx] + " " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
         setTileState(tileWb, qValWb, wbTileVal, wbMod, wbMod ? AMBER : Color.WHITE);
-        setTileState(tileAf, qValAf, AF_LABELS[afModeIdx], afModeIdx != 0, afModeIdx != 0 ? AMBER : Color.WHITE);
+        setTileState(tileAf, qValAf, AF_LABELS[afModeIdx], afModeIdx != 0, afModeIdx != 0 ? AMBER : MINT);
         setTileState(tileXenon, qValXenon, XENON_LABELS[xenonMode], xenonMode > 0, xenonMode > 0 ? AMBER : Color.WHITE);
-        setTileState(tileSteady, qValSteady, STEADY_LABELS[steadyMode], steadyMode != 0, steadyMode != 0 ? AMBER : Color.WHITE);
+        setTileState(tileSteady, qValSteady, STEADY_LABELS[steadyMode], steadyMode != 0, steadyMode != 0 ? AMBER : MINT);
 
         setTileState(tileRes, qValRes, hiRes16Mp ? "16MP ROLL" : "4MP DUAL", hiRes16Mp, hiRes16Mp ? AMBER : CYAN);
         setTileState(tileDr, qValDr, dr400 ? "DR400 WDR" : "DR100 STD", dr400, dr400 ? GOLD : Color.WHITE);
@@ -2314,59 +2372,46 @@ public class MainActivity extends Activity {
         valView.setTextColor(textColor);
     }
 
-    private void updateDockTelemetry() {
-        if (currentMode == MODE_VIDEO) {
-            glView.setNightGain(ISO_NIGHT_GAIN[isoIdx]);
-            dockLblTv.setText("VIDEO");
-            dockValTv.setText(videoRecorder.isRecording() ? "REC" : "1080p");
-            dockValTv.setTextColor(videoRecorder.isRecording() ? CRIMSON : Color.WHITE);
-            dockLblFnum.setText("RATE");
-            dockValFnum.setText("30fps");
-            if (isoIdx == 0) {
-                dockValIso.setText(String.valueOf(liveAutoIso));
-                dockValIso.setTextColor(Color.WHITE);
-            } else {
-                dockValIso.setText(ISO_VALS[isoIdx]);
-                dockValIso.setTextColor(AMBER);
-            }
-        } else {
-            boolean manualTv = (currentMode == MODE_PHOTO && hiRes16Mp && tvIdx > 0);
-            int effMinDenom = (!manualTv && isoIdx == 0 && currentMode == MODE_PHOTO && hiRes16Mp)
-                    ? computeEffectiveMinDenom(minTvIdx, currentZoomLevel) : 0;
-            double meteredSec = parseShutterSeconds(liveShutter);
-            boolean antiBlurLive = (xenonMode == 0 && effMinDenom > 0 && meteredSec > 0 && (1.0 / meteredSec) < effMinDenom * 0.92);
+    private static int isoNumber(int idx){
+        return idx==0?0:idx==9?10000:idx==10?20000:Integer.parseInt(ISO_VALS[idx]);
+    }
 
-            if (!antiBlurLive) glView.setNightGain(ISO_NIGHT_GAIN[isoIdx]);
-            if (manualTv) {
-                dockLblTv.setText("TV LOCK");
-                dockValTv.setText(TV_LABELS[tvIdx]);
-                dockValTv.setTextColor(AMBER);
-            } else if (antiBlurLive) {
-                int[] pred = computeAutoIsoFloorPlan(meteredSec, liveAutoIso, effMinDenom, MAX_ISO_VALS[maxAutoIsoIdx]);
-                // Mirror the exact digital push chosen by capturePhoto at the ISO ceiling.
-                glView.setNightGain(pred[2]>=10000 ? 1.65f : ISO_NIGHT_GAIN[isoIdx]);
-                dockLblTv.setText("MIN " + MIN_TV_SHORT[minTvIdx]);
-                dockValTv.setText("1/" + pred[0]);
-                dockValTv.setTextColor(MINT);
-                dockLblFnum.setText("IRIS");
-                dockValFnum.setText(String.format(Locale.US, "F%.1f", liveFNum));
-                dockValIso.setText(pred[2] >= 10000 ? "H10K" : String.valueOf(pred[1]));
-                dockValIso.setTextColor(MINT);
-                return;
-            } else {
-                dockLblTv.setText(effMinDenom > 0 ? ("≥1/" + effMinDenom) : "SHUTTER");
-                dockValTv.setText(liveShutter);
-                dockValTv.setTextColor(Color.WHITE);
-            }
-            dockLblFnum.setText("IRIS");
-            dockValFnum.setText(String.format(Locale.US, "F%.1f", liveFNum));
-            if (isoIdx == 0) {
-                dockValIso.setText(String.valueOf(liveAutoIso));
-                dockValIso.setTextColor(Color.WHITE);
-            } else {
-                dockValIso.setText(ISO_VALS[isoIdx]);
-                dockValIso.setTextColor(AMBER);
-            }
+    private ExposurePlanner.Meter reading(){
+        ExposurePlanner.Meter sample=meter;
+        return sample!=null && sample.valid(currentZoomLevel,android.os.SystemClock.elapsedRealtime())?sample:null;
+    }
+
+    private ExposurePlanner.Plan currentPlan(){
+        if(!stillControls() || xenonMode!=0)return null;
+        return ExposurePlanner.plan(reading(),TV_INDICES[tvIdx],TV_ISPD_DENOM[tvIdx],isoNumber(isoIdx),
+                ExposurePlanner.floor(minTvIdx,equivalentMm[currentZoomLevel]),MAX_ISO_VALS[maxAutoIsoIdx]);
+    }
+
+    private void updateDockTelemetry() {
+        boolean still=stillControls(),tv=still && tvIdx>0,manual=isManual();
+        ExposurePlanner.Plan p=currentPlan();
+        double err=p!=null?p.errorEv:0;
+        glView.setNightGain(p!=null?p.push():still?ISO_NIGHT_GAIN[isoIdx]:1f);
+        glView.setPreviewEv((float)err);
+        boolean video=currentMode==MODE_VIDEO;
+        dockLblTv.setText(video?"VIDEO":tv?"Tv LOCK":p!=null&&p.belowFloor?"ISO LIMIT":"SHUTTER");
+        dockValTv.setText(video?(videoRecorder.isRecording()?"REC":"1080p"):p!=null?p.timeText():tv?TV_LABELS[tvIdx]:liveShutter);
+        dockValTv.setTextColor(video&&videoRecorder.isRecording()?CRIMSON:tv?AMBER:p!=null&&p.belowFloor?GOLD:MINT);
+        dockLblFnum.setText(video?"RATE":still?PROGRAMS[program()]+"  ▾":"IRIS");
+        dockValFnum.setText(video?"30fps":String.format(Locale.US,"F%.1f",still && (meter==null || liveFNum>6)?ExposurePlanner.APERTURE[currentZoomLevel]:liveFNum));
+        dockValIso.setText(p!=null?p.isoText():isoIdx>0?ISO_VALS[isoIdx]:liveAutoIso>0?String.valueOf(liveAutoIso):"—");
+        dockValIso.setTextColor(isoIdx>0?AMBER:MINT);
+        dockValFocal.setText(equivalentMm[currentZoomLevel]+"mm");
+        boolean showMeter=manual || tv && Math.abs(err)>.55;
+        displayEv=showMeter?(float)Math.max(-2,Math.min(2,err)):currentEv/3f;
+        evScaleView.invalidate();
+        dockLblEv.setText(showMeter?"METER EV":"EV");
+        if(showMeter){
+            dockValEv.setText(reading()==null?"—":String.format(Locale.US,"%+.1f",err));
+            dockValEv.setTextColor(Math.abs(err)>.55?GOLD:Color.WHITE);
+        }else{
+            dockValEv.setText(currentEv==0?"0.0":String.format(Locale.US,"%+.1f",currentEv/3f));
+            dockValEv.setTextColor(currentEv==0?Color.WHITE:AMBER);
         }
     }
 
@@ -2626,7 +2671,7 @@ public class MainActivity extends Activity {
                         if (!wantsCamera()) return;
                     }
                     if (request>0) Log.i("ECamLaunch","openMs="+(android.os.SystemClock.uptimeMillis()-request));
-                    SecCameraBridge c = new SecCameraBridge();
+                    final SecCameraBridge c = new SecCameraBridge();
                     Throwable openErr = null;
                     for (int attempt = 0; attempt < 6; attempt++) {
                         if (!wantsCamera()) return;
@@ -2645,10 +2690,17 @@ public class MainActivity extends Activity {
                     cam=c;
                     c.setShutterSoundEnable(shutterSound);
                     c.setZoomStepListener(new SecCameraBridge.ZoomLevelListener() {
-                        @Override public void onZoomLevel(int level) { updateZoomDisplay(level); }
+                        @Override public void onZoomLevel(int level) { if(cam==c) updateZoomDisplay(level); }
                     });
                     c.setTelemetryListener(new SecCameraBridge.TelemetryListener() {
                         @Override public void onTelemetry(String shutterStr, float fNum, int iso, float lv, int p1, int p2) {
+                            if (cam!=c)return;
+                            if (busy.get())return;
+                            long now=android.os.SystemClock.elapsedRealtime();
+                            if(now<acceptMeterAt)return;
+                            double sec=ExposurePlanner.seconds(shutterStr);
+                            if(sec<=0 || iso<=0)return;
+                            meter=new ExposurePlanner.Meter(sec,iso,fNum,currentZoomLevel,now);
                             liveShutter = shutterStr;
                             if (fNum >= 2.0f && fNum <= 16.0f) liveFNum = fNum;
                             liveAutoIso = iso;
@@ -2725,36 +2777,34 @@ public class MainActivity extends Activity {
         boolean needPrevCb = !isVideo && (currentMode != MODE_PHOTO || hudView.showsGuide(HudOverlayView.GUIDE_HIST));
         if (needPrevCb) attachPreviewBuffers(c);
         else c.setPreviewCallbackWithBuffer(null);
+        invalidateMeter();
         c.startPreview();
+        updateZoomDisplay(c.getCurrentZoomLevel());
+        scheduleZoomReadback();
         applyFujiIspRegisters(c, true);
-        if (use16Mp && ISO_ISPD_BOOST[isoIdx] > 0) c.setElectronicIsoValue(ISO_ISPD_BOOST[isoIdx]);
+        if (use16Mp && xenonMode!=0 && ISO_ISPD_BOOST[isoIdx] > 0) c.setElectronicIsoValue(ISO_ISPD_BOOST[isoIdx]);
         engageContinuousAfIfEnabled(c);
         if (xenonMode > 0 && use16Mp) applyXenonIspRegisters(c, true);
     }
 
-    private void applyExposureParamsToObj(SecCameraBridge c, Object p, boolean use16Mp) throws Exception {
-        if (use16Mp) {
-            // ALWAYS request wide-open f2.8 (SecCameraHardware::findMinFnumber clamps cleanly
-            // to the lens's true physical wide-open aperture at every zoom step, never a stopped-down value!)
-            if (tvIdx == 0) {
-                c.setParam(p, "mode", "a");
-                c.setParam(p, "aperture", "f2.8");
-                c.setParam(p, "iso", ISO_HAL_VALS[isoIdx]);
-                c.setExposureCompensation(p, currentEv);
-            } else {
-                c.setParam(p, "mode", "m");
-                c.setParam(p, "aperture", "f2.8");
-                c.setParam(p, "shutter-speed", TV_INDICES[tvIdx]);
-                c.setParam(p, "iso", isoIdx == 0 ? nearestIsoStr(liveAutoIso) : ISO_HAL_VALS[isoIdx]);
-            }
-        } else {
-            c.setParam(p, "iso", ISO_HAL_VALS[isoIdx]);
-            c.setExposureCompensation(p, currentEv);
+    private void invalidateMeter(){
+        meter=null;
+        acceptMeterAt=android.os.SystemClock.elapsedRealtime()+120;
+    }
+
+    private void applyExposureParamsToObj(SecCameraBridge c,Object p,boolean use16Mp) throws Exception {
+        // Keep metering live, even in Tv and M. Only the capture switches to M.
+        // Otherwise AutoParameters reports our lock instead of scene brightness.
+        if(use16Mp){
+            c.setParam(p,"mode","a");
+            c.setParam(p,"aperture","f2.8");
         }
+        c.setParam(p,"iso",use16Mp && xenonMode==0?"auto":ISO_HAL_VALS[isoIdx]);
+        c.setExposureCompensation(p,use16Mp && isManual()?0:currentEv);
     }
 
     private void applyXenonParamsToObj(SecCameraBridge c, Object p) throws Exception {
-        boolean on = (xenonMode > 0);
+        boolean on = stillControls() && xenonMode>0;
         c.setParam(p, "flash-low-battery", "false");
         c.setParam(p, "flash-standby", on ? "on" : "off");
         c.setParam(p, "flash-mode", on ? "fillin" : "off");
@@ -2767,110 +2817,6 @@ public class MainActivity extends Activity {
         if (on) c.writeIspReg(0x0B, 0x28, flashPowerIdx + 1);
         c.setXenonManualCharge(on);
         if (on) c.setFlashChargingStatus();
-    }
-
-    private static String nearestIsoStr(int rawIso) {
-        int[] steps = {50, 100, 200, 400, 800, 1600, 3200};
-        int best = 100, bestDist = Integer.MAX_VALUE;
-        for (int s : steps) {
-            int d = Math.abs(rawIso - s);
-            if (d < bestDist) { bestDist = d; best = s; }
-        }
-        return String.valueOf(best);
-    }
-
-    private static int parseShutterDenom(String s) {
-        if (s == null) return 0;
-        if (s.startsWith("1/")) {
-            try { return Integer.parseInt(s.substring(2).trim()); } catch (Throwable ignored) {}
-        }
-        return 0;
-    }
-
-    /** Parses ANY M-9MO shutter string ("1/40", "0.5\"", "2\"") into seconds (>0 on success). */
-    private static double parseShutterSeconds(String s) {
-        if (s == null || s.isEmpty() || "--".equals(s) || "AUTO".equals(s)) return 0.0;
-        try {
-            if (s.startsWith("1/")) {
-                int d = Integer.parseInt(s.substring(2).trim());
-                return d > 0 ? (1.0 / d) : 0.0;
-            }
-            if (s.endsWith("\"")) {
-                return Double.parseDouble(s.substring(0, s.length() - 1).trim());
-            }
-            return Double.parseDouble(s.trim());
-        } catch (Throwable ignored) {
-            return 0.0;
-        }
-    }
-
-    /** Computes the effective minimum shutter denominator for the chosen MIN Tv mode & live zoom focal length. */
-    private static int computeEffectiveMinDenom(int minIdx, int zoomLevel) {
-        if (minIdx <= 0 || minIdx >= MIN_TV_DENOMS.length) return 0;
-        int fixed = MIN_TV_DENOMS[minIdx];
-        if (fixed > 0) return fixed;
-        // 1/f AUTO reciprocal rule (scales cleanly from 1/40 at 23mm up to 1/500 at 483mm!)
-        int z = Math.max(0, Math.min(ZOOM_RATIOS.length - 1, zoomLevel));
-        int focalMm = Math.round(23f * ZOOM_RATIOS[z] / 100f);
-        int raw = Math.round(focalMm * 1.35f);
-        int[] stops = {40, 50, 60, 80, 100, 125, 160, 200, 250, 320, 400, 500};
-        for (int s : stops) {
-            if (s >= raw) return s;
-        }
-        return 500;
-    }
-
-    /**
-     * Plans exact anti-blur shutter & ISO when M-9MO AE picks a shutter slower than the user's MIN Tv floor.
-     * Returns int[4]: { finalDenom, displayIso (100..5000), exifIsoOverride (0 or 10000), ispdIsoOverride (0 or 6400) }.
-     */
-    private static int[] computeAutoIsoFloorPlan(double meteredSec, int meteredIso, int minDenom, int maxIso) {
-        int baseIso = Math.max(100, meteredIso);
-        double leafFactor = (minDenom >= 500) ? 1.55 : (minDenom >= 200 ? 1.25 : 1.0);
-        double origNeededIso = baseIso * (minDenom * meteredSec) * leafFactor;
-        double neededIso = origNeededIso;
-        int finalDenom = minDenom;
-        if (neededIso > maxIso) {
-            // Respect MAX ISO ceiling cleanly: maximize shutter up to MAX ISO without black underexposure!
-            finalDenom = Math.max(15, (int) Math.round(minDenom * (maxIso / Math.max(1.0, origNeededIso))));
-            neededIso = maxIso;
-        }
-        if (neededIso > 5500 && maxIso >= 10000) {
-            // Uses real unlocked Hardware ISO 5000 + 1 EV filmic H10K push
-            return new int[]{ Math.max(15, Math.min(8000, finalDenom)), 5000, 10000, 6400 };
-        }
-        if (neededIso > 3400 && maxIso >= 5000) {
-            // Unlocked Hardware ISO 5000 (0x1900): fine-tune denominator proportionally for dead-on brightness!
-            int adjDenom = Math.max(15, Math.min(8000, (int) Math.round(finalDenom * (5000.0 / neededIso))));
-            return new int[]{ adjDenom, 5000, 0, 6400 };
-        }
-        // Standard HAL ISO steps (100..3200): pick nearest step and fine-tune exact shutter denominator!
-        int[] steps = {100, 200, 400, 800, 1600, 3200};
-        int chosen = 3200;
-        for (int s : steps) {
-            if (s >= neededIso * 0.85) { chosen = s; break; }
-        }
-        if (chosen > maxIso) chosen = Math.min(3200, maxIso);
-        int adjDenom = Math.max(15, Math.min(8000, (int) Math.round(finalDenom * (chosen / Math.max(1.0, neededIso)))));
-        return new int[]{ adjDenom, chosen, 0, 0 };
-    }
-
-    /** Maps a shutter denominator (1..8000) to the closest Samsung M-9MO HAL shutter-speed index (13..46). */
-    private static int denomToHalShutterIdx(int denom) {
-        int[] halDenoms = {
-                1, 2, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25,
-                30, 40, 50, 60, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000
-        };
-        int[] halIndices = {
-                13, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
-                28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46
-        };
-        int bestIdx = 34, bestDist = Integer.MAX_VALUE;
-        for (int i = 0; i < halDenoms.length; i++) {
-            int d = Math.abs(halDenoms[i] - denom);
-            if (d < bestDist) { bestDist = d; bestIdx = halIndices[i]; }
-        }
-        return bestIdx;
     }
 
     private void applyAfParamToObj(SecCameraBridge c, Object p) throws Exception {
@@ -2971,6 +2917,7 @@ public class MainActivity extends Activity {
     }
 
     private void setXenonMode(int targetMode) {
+        if(!stillControls() || busy.get())return;
         xenonMode = clampIdx(targetMode, XENON_LABELS.length);
         savePrefs();
         refreshAllUi();
@@ -2980,6 +2927,9 @@ public class MainActivity extends Activity {
                 if (cam == null) return;
                 try {
                     Object p = cam.getParameters();
+                    if(!stillControls() || mode!=xenonMode)return;
+                    invalidateMeter();
+                    applyExposureParamsToObj(cam,p,true);
                     applyXenonParamsToObj(cam, p);
                     cam.setParameters(p);
                     applyXenonIspRegisters(cam, mode > 0);
@@ -2998,33 +2948,37 @@ public class MainActivity extends Activity {
 
     private void toggleResolutionEngine() {
         hiRes16Mp = !hiRes16Mp;
-        if (!hiRes16Mp) tvIdx = 0;
+        if (!hiRes16Mp) { xenonMode=0; if(isoIdx>7)isoIdx=0; }
         savePrefs();
         refreshAllUi();
         showToast(hiRes16Mp ? "16 MP electronic shutter" : "4 MP dual capture");
         if (currentMode == MODE_PHOTO && cam != null) reconfigureCameraAsync();
     }
 
-    private void selectShutterSpeed(int idx) {
-        tvIdx = clampIdx(idx, TV_LABELS.length);
+    private void exposureChanged(){
+        invalidateMeter();
         savePrefs();
         refreshAllUi();
-        showToast(tvIdx == 0 ? ("Shutter auto" + (minTvIdx > 0 ? " · min " + MIN_TV_LABELS[minTvIdx] : "")) : "Shutter " + TV_LABELS[tvIdx]);
-        camExec.execute(new Runnable() {
-            @Override public void run() {
-                if (cam == null || busy.get() || currentMode != MODE_PHOTO || !hiRes16Mp) return;
-                try {
-                    if (tvIdx > 0) {
-                        String halIso = (isoIdx == 0) ? nearestIsoStr(liveAutoIso) : ISO_HAL_VALS[isoIdx];
-                        cam.lockExactManualExposure(TV_INDICES[tvIdx], TV_ISPD_DENOM[tvIdx], halIso, ISO_ISPD_BOOST[isoIdx]);
-                    } else {
-                        Object p = cam.getParameters();
-                        applyExposureParamsToObj(cam, p, true);
-                        cam.setParameters(p);
-                    }
-                } catch (Throwable ignored) {}
+        camExec.execute(new Runnable(){
+            public void run(){
+                if(cam==null)return;
+                try{
+                    Object p=cam.getParameters();
+                    applyExposureParamsToObj(cam,p,stillControls());
+                    cam.setParameters(p);
+                    if(stillControls() && xenonMode!=0 && ISO_ISPD_BOOST[isoIdx]!=0)
+                        cam.setElectronicIsoValue(ISO_ISPD_BOOST[isoIdx]);
+                    invalidateMeter();
+                }catch(Throwable t){Log.w(TAG,"Exposure setup",t);showToast("Exposure update failed");}
             }
         });
+    }
+
+    private void selectShutterSpeed(int idx) {
+        if(!stillControls() || busy.get())return;
+        tvIdx=clampIdx(idx,TV_LABELS.length);
+        if(isManual())currentEv=0;
+        exposureChanged();
     }
 
     private void reconfigureCameraAsync() {
@@ -3047,6 +3001,7 @@ public class MainActivity extends Activity {
         cancelCreativeState();
         int oldMode = currentMode;
         currentMode = newMode;
+        if(!stillControls()){xenonMode=0;if(isoIdx>7)isoIdx=0;}
         savePrefs();
         refreshAllUi();
 
@@ -3106,25 +3061,11 @@ public class MainActivity extends Activity {
     }
 
     private void selectIso(int idx) {
-        isoIdx = idx;
-        glView.setNightGain(ISO_NIGHT_GAIN[idx]);
-        savePrefs();
-        refreshAllUi();
-        if (idx == 8) showToast("ISO 5000 · sensor maximum");
-        else if (idx == 9) showToast("H10K · ISO 5000 + 1 EV push");
-        else if (idx == 10) showToast("H20K · ISO 5000 + 2 EV push");
-        final int ispdIso = ISO_ISPD_BOOST[idx];
-        camExec.execute(new Runnable() {
-            @Override public void run() {
-                if (cam == null || busy.get()) return;
-                try {
-                    Object p = cam.getParameters();
-                    applyExposureParamsToObj(cam, p, currentMode == MODE_PHOTO && hiRes16Mp);
-                    cam.setParameters(p);
-                    if (ispdIso > 0) cam.setElectronicIsoValue(ispdIso);
-                } catch (Throwable ignored) {}
-            }
-        });
+        if(busy.get())return;
+        isoIdx=idx;
+        if(isManual())currentEv=0;
+        exposureChanged();
+        if(idx>=9)showToast("Hardware ISO 5000 + digital push");
     }
 
     private void selectWb(int idx) {
@@ -3168,9 +3109,11 @@ public class MainActivity extends Activity {
     }
 
     private void setEv(int target) {
+        if(isManual() || busy.get())return;
         final int clamped = Math.max(-6, Math.min(6, target));
         if (clamped == currentEv) return;
         currentEv = clamped;
+        invalidateMeter();
         uiHandler.post(new Runnable() { @Override public void run() { refreshAllUi(); } });
         camExec.execute(new Runnable() {
             @Override public void run() {
@@ -3192,14 +3135,12 @@ public class MainActivity extends Activity {
     }
 
     private void jumpToZoomStep(final int target) {
-        int mm = Math.round(23f * ZOOM_RATIOS[target] / 100f);
-        showToast(mm + " mm");
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null || busy.get()) return;
                 try {
                     cam.setZoomStep(target);
-                    updateZoomDisplay(target);
+                    scheduleZoomReadback();
                     focusLockedRecently = false;
                     engageContinuousAfIfEnabled(cam);
                 } catch (Throwable ignored) {}
@@ -3291,6 +3232,7 @@ public class MainActivity extends Activity {
 
         uiHandler.removeCallbacks(zoomPollTask);
         if (!"zoom-stop".equals(act)) uiHandler.postDelayed(zoomPollTask, 115L);
+        else scheduleZoomReadback();
     }
 
     private void stopZoomImmediately() {
@@ -3298,13 +3240,36 @@ public class MainActivity extends Activity {
         updateContinuousZoomMotor();
     }
 
-    private void updateZoomDisplay(int level) {
-        final int clamped = Math.max(0, Math.min(ZOOM_RATIOS.length - 1, level));
-        currentZoomLevel = clamped;
-        final int mm = Math.round(23f * ZOOM_RATIOS[clamped] / 100f);
-        uiHandler.post(new Runnable() {
-            @Override public void run() { dockValFocal.setText(mm + "mm"); }
-        });
+    private void scheduleZoomReadback(){
+        uiHandler.post(new Runnable(){public void run(){
+            uiHandler.removeCallbacks(zoomPollTask);
+            settlePolls=10;
+            uiHandler.postDelayed(zoomPollTask,120);
+        }});
+    }
+
+    private void readFocal(SecCameraBridge c,final int step){
+        if(step<0 || step>=equivalentMm.length)return;
+        final int mm=c.equivalentMm();
+        Log.i("ECamMeter","lens="+step+" sensorEq="+mm);
+        if(Math.abs(mm-ExposurePlanner.MM[step])<=Math.max(3,ExposurePlanner.MM[step]/10)){
+            uiHandler.post(new Runnable(){public void run(){
+                equivalentMm[step]=mm;
+                if(currentZoomLevel==step)updateDockTelemetry();
+            }});
+        }
+    }
+
+    private void updateZoomDisplay(final int level) {
+        if(level<0 || level>=ExposurePlanner.MM.length)return;
+        if(currentZoomLevel!=level){currentZoomLevel=level;invalidateMeter();}
+        uiHandler.post(new Runnable(){public void run(){
+            if(lastLoggedStep!=level){
+                lastLoggedStep=level;
+                Log.i("ECamMeter","zoom="+level+" eq="+equivalentMm[level]);
+            }
+            updateDockTelemetry();
+        }});
     }
 
     // =========================================================================
@@ -3452,15 +3417,17 @@ public class MainActivity extends Activity {
         final boolean use16Mp = hiRes16Mp;
         final boolean useSteady = (steadyMode == 1) || (steadyMode == 0 && currentZoomLevel >= 7);
         final long steadyBudget=GyroSteadyTrigger.budgetMs(currentZoomLevel);
-        final int xMode = xenonMode;
+        final int xMode = use16Mp?xenonMode:0;
         final int look = currentLook;
         final int grain = grainLevel;
         final int tone = toneIdx;
         final int tint = bwTint;
         final int lockedTvIdx = tvIdx;
         final int lockedIsoIdx = isoIdx;
-        final int lockedMinTvIdx = minTvIdx;
-        final int lockedMaxIso = MAX_ISO_VALS[maxAutoIsoIdx];
+        final ExposurePlanner.Plan lockedPlan=currentPlan();
+        if(use16Mp && xMode==0 && lockedPlan==null){
+            busy.set(false); awaitingPreview=false; thumbView.invalidate(); showToast("Waiting for a fresh meter reading"); return;
+        }
         final int lockedIspdIso = ISO_ISPD_BOOST[lockedIsoIdx];
         final float lockedNightGain = ISO_NIGHT_GAIN[lockedIsoIdx];
         final int lockedExifIso = ISO_EXIF_OVERRIDE[lockedIsoIdx];
@@ -3499,95 +3466,26 @@ public class MainActivity extends Activity {
                     final long configuredAt=android.os.SystemClock.elapsedRealtime();
                     long t0 = System.currentTimeMillis();
                     boolean manualOverrideUsed = false;
-                    int overrideDenom = 0;
-                    int overrideDispIso = 0;
-                    boolean antiBlurUsed = false;
                     float effNightGain = lockedNightGain;
                     int effExifIso = lockedExifIso;
 
                     final File out;
                     final SecCameraBridge.JpegListener early;
                     if (use16Mp) {
-                        int customIspdDenom = (lockedTvIdx > 0 && lockedTvIdx < TV_ISPD_DENOM.length)
-                                ? TV_ISPD_DENOM[lockedTvIdx] : 0;
-
-                        if (lockedTvIdx > 0 && isoIdx == 0) {
-                            try {
-                                Object p = cam.getParameters();
-                                applyExposureParamsToObj(cam, p, true);
-                                cam.setParameters(p);
-                            } catch (Throwable ignored) {}
-                        }
-
-                        // v8.5 VERIFIED 2-STEP M-MODE ENGINE:
-                        // (1) Anti-Blur Auto-ISO Minimum Shutter (prioritizes high ISO up to MAX ISO over slow blurry Tv)
-                        // (2) Bright-Sun Overdrive (up to 1/8000s + ISO 50) & Daylight Leaf-Tail Calibration
-                        if (lockedTvIdx == 0 && xMode == 0) {
-                            double meteredSec = parseShutterSeconds(liveShutter);
-                            int meteredDenom = (meteredSec > 0 && meteredSec < 0.99) ? (int) Math.round(1.0 / meteredSec) : 0;
-                            int realZoom = cam.getCurrentZoomLevel();
-                            int zIdx = Math.max(0, Math.min(WIDE_OPEN_F.length - 1, realZoom));
-                            float realF = WIDE_OPEN_F[zIdx];
-                            int minDenom = (lockedIsoIdx == 0) ? computeEffectiveMinDenom(lockedMinTvIdx, realZoom) : 0;
-
-                            if (minDenom > 0 && meteredSec > 0 && (1.0 / meteredSec) < minDenom * 0.92) {
-                                // ANTI-BLUR AUTO-ISO MIN SHUTTER TRIGGERED!
-                                try {
-                                    int[] plan = computeAutoIsoFloorPlan(meteredSec, liveAutoIso, minDenom, lockedMaxIso);
-                                    int fDenom = plan[0];
-                                    int dIso = plan[1];
-                                    int exifOv = plan[2];
-                                    int ispdIsoOv = plan[3];
-                                    String halIsoStr = (dIso >= 3200) ? "3200" : String.valueOf(dIso);
-                                    cam.lockExactManualExposure(denomToHalShutterIdx(fDenom), fDenom, halIsoStr, ispdIsoOv);
-                                    Thread.sleep(75L);
-                                    manualOverrideUsed = true;
-                                    antiBlurUsed = true;
-                                    overrideDenom = fDenom;
-                                    overrideDispIso = (exifOv >= 10000) ? 10000 : dIso;
-                                    if (exifOv >= 10000) {
-                                        effNightGain = 1.65f;
-                                        effExifIso = 10000;
-                                    }
-                                } catch (Throwable t) {
-                                    Log.w(TAG, "Auto-ISO Min-Tv fallback to Av", t);
-                                }
-                            } else if (meteredDenom >= 100) {
-                                // DAYLIGHT LEAF-TAIL CALIBRATION + BRIGHT-SUN OVERDRIVE
-                                float irisExcess = (meteredDenom >= 1800 && liveFNum > realF + 0.6f)
-                                        ? (liveFNum / realF) * (liveFNum / realF) : 1.0f;
-                                float leafComp = 1.0f;
-                                if (meteredDenom >= 500) leafComp = 2.0f;
-                                else if (meteredDenom >= 200) leafComp = 1.6f;
-                                else if (meteredDenom >= 100) leafComp = 1.25f;
-                                try {
-                                    int targetDenom = Math.round((meteredDenom * irisExcess) / leafComp);
-                                    int baseIso = (lockedIsoIdx == 0)
-                                            ? Integer.parseInt(nearestIsoStr(liveAutoIso))
-                                            : Integer.parseInt(ISO_HAL_VALS[lockedIsoIdx]);
-                                    if (lockedIsoIdx == 0 && targetDenom > 2000 && baseIso > 100) {
-                                        targetDenom = Math.round(targetDenom * 100f / baseIso);
-                                        baseIso = 100;
-                                    }
-                                    if (lockedIsoIdx == 0 && targetDenom > 8000) {
-                                        baseIso = 50;
-                                        targetDenom = targetDenom / 2;
-                                    }
-                                    int odDenom = Math.max(30, Math.min(8000, targetDenom));
-                                    cam.lockExactManualExposure(denomToHalShutterIdx(odDenom), odDenom,
-                                            String.valueOf(baseIso), lockedIspdIso);
-                                    Thread.sleep(75L);
-                                    manualOverrideUsed = true;
-                                    overrideDenom = odDenom;
-                                } catch (Throwable t) {
-                                    Log.w(TAG, "Leaf-tail cal fallback to Av", t);
-                                }
-                            }
-                        } else if (customIspdDenom > 0) {
-                            cam.setElectronicShutterDenominator(customIspdDenom);
-                        }
-                        if (!manualOverrideUsed && lockedIspdIso > 0) {
-                            cam.setElectronicIsoValue(lockedIspdIso);
+                        if(lockedPlan!=null){
+                            ExposurePlanner.Plan p=lockedPlan;
+                            manualOverrideUsed=true;
+                            cam.lockExactManualExposure(p.hal,p.denom,String.valueOf(Math.min(3200,p.iso)),p.boost());
+                            Thread.sleep(75L);
+                            effNightGain=p.push();
+                            effExifIso=p.exif();
+                            Log.i("ECamMeter","shot="+p.timeText()+" iso="+p.iso+" step="+currentZoomLevel
+                                    +" metered="+liveShutter+"/"+liveAutoIso+" iris="+liveFNum+" ev="+p.errorEv);
+                        }else if(xMode!=0 && lockedTvIdx>0){
+                            cam.lockExactManualExposure(TV_INDICES[lockedTvIdx],TV_ISPD_DENOM[lockedTvIdx],
+                                    lockedIsoIdx==0?String.valueOf(Math.min(3200,liveAutoIso)):ISO_HAL_VALS[lockedIsoIdx],lockedIspdIso);
+                            manualOverrideUsed=true;
+                            Thread.sleep(75L);
                         }
                         // Only writes ISPD if Fuji recipe actually changed (all 11 regs verified persistent across captures!)
                         applyFujiIspRegisters(cam, false);
@@ -3615,7 +3513,7 @@ public class MainActivity extends Activity {
                             applyXenonIspRegisters(cam, true);
                         } else {
                             if (xMode == 2) applyXenonIspRegisters(cam, true);
-                            cam.enableRollingShutterForNextShot();
+                            if(!cam.enableRollingShutterForNextShot())throw new IllegalStateException("Rolling shutter unavailable");
                         }
                     } else {
                         out=nextPhotoFile(look,grain,tone,effNightGain);
@@ -3652,7 +3550,7 @@ public class MainActivity extends Activity {
                         try { procExec.execute(ImageProcessor.PREPARE_SAVE); }
                         catch (RuntimeException ignored) { /* Save path can initialize lazily. */ }
                     }
-                    long timeoutMs = (use16Mp && lockedTvIdx >= 12) ? 24000L : 8000L;
+                    long timeoutMs = (use16Mp && (lockedTvIdx >= 12 || lockedPlan!=null && lockedPlan.sec>=1)) ? 24000L : 8000L;
                     latch.await(timeoutMs, TimeUnit.MILLISECONDS);
                     final long dt = System.currentTimeMillis() - t0;
 
@@ -3667,18 +3565,9 @@ public class MainActivity extends Activity {
                         showToast("Capture timed out · try again");
                     } else {
                         final GyroSteadyTrigger.Result sRes = steadyRes;
-                        final String expTag;
-                        if (antiBlurUsed) {
-                            expTag = " 1/" + overrideDenom + " ISO" + (overrideDispIso >= 10000 ? " H10K" : overrideDispIso);
-                        } else if (manualOverrideUsed && overrideDenom > 2000) {
-                            expTag = " SUN 1/" + overrideDenom;
-                        } else if (manualOverrideUsed) {
-                            expTag = " 1/" + overrideDenom;
-                        } else if (lockedIspdIso > 0) {
-                            expTag = " " + ISO_VALS[lockedIsoIdx];
-                        } else {
-                            expTag = "";
-                        }
+                        final String expTag=lockedPlan==null?"":" "+lockedPlan.timeText()+" ISO"+lockedPlan.isoText();
+                        JpegMetadata exif=JpegMetadata.read(jpeg);
+                        if(exif!=null && use16Mp)Log.i("ECamMeter",exif.exposureSummary()+" sensor="+cam.imageTimeNum()+"/"+cam.imageTimeDen()+" eq="+cam.equivalentMm());
                         final float finalNightGain = effNightGain;
                         final int finalExifIso = effExifIso;
                         final boolean graded = FilmLooks.needsCpuPass(look, grain, tone, finalNightGain);
@@ -3762,8 +3651,9 @@ public class MainActivity extends Activity {
                     if (hudView.showsGuide(HudOverlayView.GUIDE_HIST)) {
                         attachPreviewBuffers(cam);
                     }
+                    invalidateMeter();
                     cam.startPreview();
-                    if (use16Mp && lockedIspdIso > 0) cam.setElectronicIsoValue(lockedIspdIso);
+                    if (use16Mp && xMode!=0 && lockedIspdIso > 0) cam.setElectronicIsoValue(lockedIspdIso);
                     focusLockedRecently = false;
                     hudView.setAfState(HudOverlayView.AF_IDLE);
                     engageContinuousAfIfEnabled(cam);
@@ -3771,6 +3661,11 @@ public class MainActivity extends Activity {
 
                 } catch (Throwable t) {
                     Log.e(TAG, "capturePhoto err", t);
+                    showToast("Capture failed. Check exposure and retry.");
+                    if(use16Mp && cam!=null)try{
+                        Object pr=cam.getParameters();applyExposureParamsToObj(cam,pr,true);cam.setParameters(pr);
+                        invalidateMeter();
+                    }catch(Throwable restore){Log.w(TAG,"Restore meter",restore);}
                     if (holderNotSubmitted) failedShot(shot,null);
                     try { if (cam != null) { attachPreviewBuffers(cam); cam.startPreview(); } } catch (Throwable ignored) {}
                 } finally {
@@ -4680,7 +4575,7 @@ public class MainActivity extends Activity {
                     c.drawText(s, x, baseY - 13f, labelPaint);
                 }
             }
-            float px = pad + ((currentEv + 6) / 12f) * span;
+            float px = pad + ((displayEv + 2) / 4f) * span;
             c.drawRoundRect(new RectF(px - 5f, baseY + 1f, px + 5f, baseY + 9f), 3f, 3f, pointerPaint);
         }
     }

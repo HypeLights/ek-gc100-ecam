@@ -1,9 +1,9 @@
-# Run against one explicitly selected GC100. Omit -Install if v11.1 is installed.
+# Run against one explicitly selected GC100. Omit -Install if v11.2 is installed.
 param([Parameter(Mandatory=$true)][string]$Serial, [switch]$Install, [switch]$Replay, [switch]$Recipes,[switch]$Quick,[switch]$Sustained,[switch]$Pressure,[ValidateSet(8,9)][int]$Film)
 $ErrorActionPreference = 'Stop'
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $project = Split-Path -Parent $PSScriptRoot
-$apk = "$project\releases\GC100-ECam-v11.1.apk"
+$apk = "$project\releases\GC100-ECam-v11.2.apk"
 function Invoke-Gc100Adb {
     $result = & $adb -s $Serial @args
     if ($LASTEXITCODE -ne 0) { throw "ADB failed: $args" }
@@ -42,7 +42,7 @@ if ($Install) {
     if ($status -notmatch 'Success') { throw $status }
 }
 $pkg = Invoke-Gc100Adb shell dumpsys package com.ecam.gc100 | Out-String
-if ($pkg -notmatch 'versionCode=111\b') { throw 'Install v11.1 first or pass -Install.' }
+if ($pkg -notmatch 'versionCode=112\b') { throw 'Install v11.2 first or pass -Install.' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $report = "/sdcard/v86_report.txt"
 # Preserve prior measurements. Only the app's own benchmark report is rotated.
@@ -68,7 +68,7 @@ for ($i=0; $i -lt 150; $i++) {
         $data | Set-Content -Encoding UTF8 $path
         $data
         $lines = Invoke-Gc100Adb logcat -d -t 3500 -s GC100Proc:I GC100HackLab:I
-        $first = $lines | Select-String 'GC100HackLab.*=== v11.1 same-frame' | Select-Object -Last 1
+        $first = $lines | Select-String 'GC100HackLab.*=== v11.2 same-frame' | Select-Object -Last 1
         if ($first) { $lines=$lines | Select-Object -Skip $first.LineNumber }
         $timing = $lines | Select-String "GC100Proc.*(save .*decode=|worker sums|Encoder |Prepared save|Retrying)" |
             ForEach-Object { $_.Line.Trim() }

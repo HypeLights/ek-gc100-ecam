@@ -30,7 +30,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
     private static final class LookProgram {
         int id;
         int aPos, aTex, uTexMatrix, uTex, uBloom;
-        int uCube, uNoise, uGrainAmp, uBloomStr;
+        int uCube, uNoise, uGrainAmp, uBloomStr, uExposure;
     }
 
     private static final String VERT_SHADER =
@@ -80,10 +80,10 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
              + "precision mediump float;\n"
              + "uniform samplerExternalOES sTex;\n"
              + "uniform sampler2D sCube;\nuniform sampler2D sNoise;\n"
-             + "uniform float uGrainAmp;\nvarying vec2 vTex;\n"
+             + "uniform float uExposure;\nuniform float uGrainAmp;\nvarying vec2 vTex;\n"
              + (bloom ? "uniform sampler2D sBloom;\nuniform float uBloomStr;\nvarying vec2 vQuad;\n" : "")
              + "void main() {\n"
-             + "  vec3 p=clamp(texture2D(sTex,vTex).rgb,0.0,1.0)*15.9375;\n"
+             + "  vec3 p=clamp(texture2D(sTex,vTex).rgb*uExposure,0.0,1.0)*15.9375;\n"
              + "  vec2 uv=(vec2(p.r+floor(p.b)*17.0,p.g)+0.5)/vec2(289.0,17.0);\n"
              + "  vec3 c=mix(texture2D(sCube,uv).rgb,texture2D(sCube,uv+vec2(1.0/17.0,0.0)).rgb,fract(p.b));\n"
              + "  if (uGrainAmp>0.0) {\n"
@@ -194,6 +194,16 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         requestRender();
     }
 
+    // Predict brightness relative to the continuously metered preview.
+    // The cube applies any digital push separately, just like the still path.
+    private volatile float exposureScale=1f;
+    public void setPreviewEv(float ev){
+        float scale=(float)Math.pow(2,Math.max(-8,Math.min(6,ev))/2.2);
+        if(Math.abs(exposureScale-scale)<.001f)return;
+        exposureScale=scale;
+        requestRender();
+    }
+
     public void setNightGain(float gain) {
         if (nightGain==gain) return;
         this.nightGain = Math.max(1.0f, gain);
@@ -258,6 +268,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         lp.uNoise=GLES20.glGetUniformLocation(lp.id,"sNoise");
         lp.uTex = GLES20.glGetUniformLocation(lp.id, "sTex");
         lp.uBloom = GLES20.glGetUniformLocation(lp.id, "sBloom");
+        lp.uExposure=GLES20.glGetUniformLocation(lp.id,"uExposure");
         lp.uGrainAmp = GLES20.glGetUniformLocation(lp.id, "uGrainAmp");
         lp.uBloomStr = GLES20.glGetUniformLocation(lp.id, "uBloomStr");
         lookProgs[idx] = lp;
@@ -523,6 +534,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         // The full JPEG is reduced by ~4.8x at fit-to-screen. Avoid
         // magnifying its grain into full-size viewfinder speckles.
         float amplitude=FilmLooks.grainAmplitude(lk,grainLevel);
+        GLES20.glUniform1f(lp.uExposure,exposureScale);
         GLES20.glUniform1f(lp.uGrainAmp,amplitude*(FilmCube.uses(lk)?0.0021f:0.0029f));
 
         drawQuad(lp.aPos, lp.aTex);
