@@ -14,12 +14,11 @@ import android.graphics.Typeface;
 import android.view.View;
 
 /**
- * Canon EOS-inspired minimalist HUD overlay:
- * - Draws cleanly inside the exact GL viewfinder rect (4:3 or 16:9)
- * - 3 INFO levels: 0=Clean, 1=Rule-of-Thirds Grid, 2=Grid + Live Luma Histogram
- * - Crisp Canon AF rectangle (white/amber focusing -> bright green locked -> red failed)
- * - Interactive Double-Exposure ghost overlay & Ultra-fine Horizontal/Vertical Slit-Scan live paint
- * - Big Self-Timer countdown & subtle shutter pulse
+ * Viewfinder overlay drawn inside the exact GL viewfinder rect (4:3 or 16:9).
+ * - 3 display levels: Standard, Pro (user-chosen guides) and Clean (no HUD)
+ * - Pro guides are opt-in: thirds grid, electronic level, histogram, center mark
+ * - AF brackets (white focusing, green locked, red failed)
+ * - Double-exposure ghost, live slit-scan, self-timer countdown and shutter pulse
  */
 public class HudOverlayView extends View {
 
@@ -31,6 +30,19 @@ public class HudOverlayView extends View {
     public static final int INFO_CLEAN = 0; // Clean modern floating exposure dock (no grid/hist)
     public static final int INFO_PRO = 1;   // Canon Full HUD: Grid + Live Histogram + Meter + Status chips
     public static final int INFO_PURE = 2;  // Pure Stealth Viewfinder: Zero HUD clutter!
+
+    // Pro display guides (Fujifilm-style custom display: the user picks what appears)
+    public static final int GUIDE_GRID = 1;
+    public static final int GUIDE_LEVEL = 2;
+    public static final int GUIDE_HIST = 4;
+    public static final int GUIDE_EV = 8;
+    public static final int GUIDE_CENTER = 16;
+    public static final int GUIDES_DEFAULT = GUIDE_GRID | GUIDE_LEVEL | GUIDE_HIST | GUIDE_EV;
+    private static final float LEVEL_SNAP_DEG = 0.8f;
+
+    private int guides = GUIDES_DEFAULT;
+    private volatile float levelDeg = 0f;
+    private volatile boolean levelValid = false;
 
     private int infoLevel = INFO_CLEAN;
     private final int[] histBins = new int[64];
@@ -65,6 +77,9 @@ public class HudOverlayView extends View {
     private final Paint ghostPaint = new Paint();
     private final Paint scanlinePaint = new Paint();
     private final Paint countdownPaint = new Paint();
+    private final Paint levelPaint = new Paint();
+    private final Paint levelShadowPaint = new Paint();
+    private final Paint centerPaint = new Paint();
     private final Path histPath = new Path();
     private final Path histCurvePath = new Path();
     private final RectF histRect = new RectF();
@@ -121,6 +136,40 @@ public class HudOverlayView extends View {
         countdownPaint.setTextAlign(Paint.Align.CENTER);
         countdownPaint.setAntiAlias(true);
         countdownPaint.setShadowLayer(12f, 0f, 4f, Color.BLACK);
+
+        levelPaint.setStyle(Paint.Style.STROKE);
+        levelPaint.setStrokeWidth(2.2f);
+        levelPaint.setStrokeCap(Paint.Cap.ROUND);
+        levelPaint.setAntiAlias(true);
+        levelShadowPaint.setStyle(Paint.Style.STROKE);
+        levelShadowPaint.setStrokeWidth(4.5f);
+        levelShadowPaint.setStrokeCap(Paint.Cap.ROUND);
+        levelShadowPaint.setColor(Color.argb(90, 0, 0, 0));
+        levelShadowPaint.setAntiAlias(true);
+
+        centerPaint.setColor(Color.argb(150, 255, 255, 255));
+        centerPaint.setStrokeWidth(1.6f);
+        centerPaint.setAntiAlias(true);
+    }
+
+    public void setGuides(int mask) {
+        this.guides = mask;
+        postInvalidate();
+    }
+
+    public int getGuides() { return guides; }
+
+    /** True when the Pro screen is up and the given guide is enabled. */
+    public boolean showsGuide(int guide) {
+        return infoLevel == INFO_PRO && (guides & guide) != 0;
+    }
+
+    /** Horizon tilt in canvas degrees (0 = level). Pass valid=false to hide the level. */
+    public void setLevel(float deg, boolean valid) {
+        boolean changed = valid != levelValid || Math.abs(deg - levelDeg) >= 0.15f;
+        levelDeg = deg;
+        levelValid = valid;
+        if (changed && showsGuide(GUIDE_LEVEL)) postInvalidate();
     }
 
     public void setViewport(int x, int y, int w, int h) {
@@ -240,14 +289,42 @@ public class HudOverlayView extends View {
             canvas.drawRect(rx, ry, rx + rw, ry + rh, frameBorderPaint);
         }
 
-        // 1. Rule-of-thirds grid (INFO == PRO)
-        if (infoLevel == INFO_PRO) {
+        // 1. Rule-of-thirds grid (Pro guide)
+        if (showsGuide(GUIDE_GRID)) {
             float x1 = rx + rw / 3f, x2 = rx + 2f * rw / 3f;
             float y1 = ry + rh / 3f, y2 = ry + 2f * rh / 3f;
             canvas.drawLine(x1, ry, x1, ry + rh, gridPaint);
             canvas.drawLine(x2, ry, x2, ry + rh, gridPaint);
             canvas.drawLine(rx, y1, rx + rw, y1, gridPaint);
             canvas.drawLine(rx, y2, rx + rw, y2, gridPaint);
+        }
+
+        // 1b. Center mark (Pro guide)
+        if (showsGuide(GUIDE_CENTER)) {
+            float cx = rx + rw * 0.5f, cy = ry + rh * 0.5f;
+            canvas.drawLine(cx - 9f, cy, cx + 9f, cy, centerPaint);
+            canvas.drawLine(cx, cy - 9f, cx, cy + 9f, centerPaint);
+        }
+
+        // 1c. Electronic level (Pro guide). Split line leaves the AF point clear;
+        // fixed side ticks show true level, and the line turns green when it snaps.
+        if (showsGuide(GUIDE_LEVEL) && levelValid && Math.abs(levelDeg) < 45f) {
+            float cx = rx + rw * 0.5f, cy = ry + rh * 0.5f;
+            boolean level = Math.abs(levelDeg) < LEVEL_SNAP_DEG;
+            levelPaint.setColor(level ? Color.parseColor("#69F0AE") : Color.argb(200, 255, 255, 255));
+            float inner = 64f, outer = Math.min(190f, rw * 0.22f);
+            canvas.save();
+            canvas.rotate(level ? 0f : levelDeg, cx, cy);
+            canvas.drawLine(cx - outer, cy, cx - inner, cy, levelShadowPaint);
+            canvas.drawLine(cx + inner, cy, cx + outer, cy, levelShadowPaint);
+            canvas.drawLine(cx - outer, cy, cx - inner, cy, levelPaint);
+            canvas.drawLine(cx + inner, cy, cx + outer, cy, levelPaint);
+            canvas.restore();
+            float tick = outer + 12f;
+            canvas.drawLine(cx - tick - 14f, cy, cx - tick, cy, levelShadowPaint);
+            canvas.drawLine(cx + tick, cy, cx + tick + 14f, cy, levelShadowPaint);
+            canvas.drawLine(cx - tick - 14f, cy, cx - tick, cy, levelPaint);
+            canvas.drawLine(cx + tick, cy, cx + tick + 14f, cy, levelPaint);
         }
 
         // 2. Modern Canon EOS R5 Open Corner-Bracket AF Reticle (with drop-shadow for sunlit visibility!)
@@ -267,12 +344,12 @@ public class HudOverlayView extends View {
             canvas.drawCircle(cx, cy, 2.5f, afPaint);
         }
 
-        // 3. Modern Gradient Luma Histogram (INFO == PRO, cleanly tucked top-right clear of Right Rail!)
-        if (infoLevel == INFO_PRO) {
-            float hw = 192f, hh = 76f;
+        // 3. Luma histogram (Pro guide), tucked top-right inside the frame
+        if (showsGuide(GUIDE_HIST)) {
+            float hw = 168f, hh = 64f;
             float maxRight = Math.min(rx + rw, w - 134);
             float left = Math.max(rx + 16f, maxRight - hw - 14f);
-            float top = ry + 16f;
+            float top = ry + 80f; // below the top status row, never under it
             histRect.set(left, top, left + hw, top + hh);
             canvas.drawRoundRect(histRect, 14f, 14f, histBgPaint);
             canvas.drawRoundRect(histRect, 14f, 14f, histBorderPaint);
@@ -286,8 +363,8 @@ public class HudOverlayView extends View {
             }
             for (int v : local) if (v > maxBin) maxBin = v;
 
-            float il = left + 8f, iw = hw - 16f, ib = top + hh - 7f, ih = hh - 26f;
-            histFillPaint.setShader(new LinearGradient(0, top + 18f, 0, ib,
+            float il = left + 8f, iw = hw - 16f, ib = top + hh - 7f, ih = hh - 14f;
+            histFillPaint.setShader(new LinearGradient(0, top + 7f, 0, ib,
                     Color.argb(190, 240, 246, 255), Color.argb(30, 180, 200, 230), Shader.TileMode.CLAMP));
 
             histPath.reset();
@@ -306,10 +383,14 @@ public class HudOverlayView extends View {
             canvas.drawPath(histPath, histFillPaint);
             canvas.drawPath(histCurvePath, histStrokePaint);
 
-            if (clip > 4.0f) textPaint.setColor(Color.parseColor("#FF5252"));
-            else if (clip > 1.0f) textPaint.setColor(Color.parseColor("#FFB300"));
-            else textPaint.setColor(Color.parseColor("#B0BEC5"));
-            canvas.drawText(String.format("HIST   CLIP %.1f%%", clip), left + 10f, top + 15f, textPaint);
+            // Highlight clipping: quiet until it matters (Canon-style blink warning, without the blink)
+            if (clip > 1.0f) {
+                textPaint.setColor(clip > 4.0f ? Color.parseColor("#FF5252") : Color.parseColor("#FFB300"));
+                textPaint.setTextAlign(Paint.Align.RIGHT);
+                canvas.drawText(String.format(java.util.Locale.US, "CLIP %.0f%%", clip), left + hw - 8f, top + hh + 17f, textPaint);
+                textPaint.setTextAlign(Paint.Align.LEFT);
+                canvas.drawRect(il + iw - 3f, top + 6f, il + iw, ib, textPaint);
+            }
         }
 
         // 4. Self-Timer Countdown

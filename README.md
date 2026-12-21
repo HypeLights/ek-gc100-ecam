@@ -15,8 +15,10 @@ This project started with a jammed zoom lens. The repair restored the zoom, but 
 *On-device screenshots from development builds. The Quick Control panel is from v8.5. Later versions include additional recipes.*
 
 1. **Open the viewfinder.** On a GC100 configured for shutter launch, press the physical shutter from Home. The [launch handler](src/main/java/com/ecam/gc100/LaunchGate.java) groups repeat key events so one press opens the app once.
-2. **Choose a look.** Tap the film name at the upper left to change the recipe, tone or grain. Tap **Q** to adjust shutter speed, ISO, focus and white balance.
+2. **Choose a look.** Tap the film name at the upper left to change the recipe, tone or grain. Tap **Q** to adjust shutter speed, ISO, focus and white balance. Settings you change turn amber. Hold a shooting tile in Q, or an exposure readout, to reset it.
 3. **Review the shot.** Tap the corner thumbnail. E-Cam can show a preview from memory while the lens retracts and the full JPEG finishes saving. The [viewer](src/main/java/com/ecam/gc100/PlaybackPanel.java) picks up the finished file when it becomes available.
+
+Drag sideways on the **EV** readout to adjust exposure compensation. **INFO** cycles Standard, Pro and Clean displays. In Pro, the focus and white balance shortcuts sit at the top, and you choose the grid, electronic level, histogram, EV scale and center mark under **Q › System › Pro display**.
 
 With **Eco-Idle** enabled, the viewfinder slows down when the camera is still. After about 90 seconds of inactivity, standby stops the preview and gyro. While the screen is lit, tap or half-press the shutter to resume.
 
@@ -74,13 +76,14 @@ $env:ECAM_ZIG = 'C:\tools\zig-0.13.0\zig.exe'
 <details>
 <summary><strong>Run the offline color and shutter tests</strong></summary>
 
-With a JDK on your PATH, run these from the repository root. The tests cover interpolation, tone ramps, grain continuity across strips, repeated shutter events and app handoff.
+With a JDK on your PATH, run these from the repository root. The tests cover interpolation, tone ramps, grain continuity across strips, repeated shutter events, app handoff and the electronic level's orientation.
 
 ```powershell
 New-Item -ItemType Directory -Force build/test-classes
-javac -d build/test-classes src/main/java/com/ecam/gc100/FilmCube.java src/main/java/com/ecam/gc100/LaunchGate.java tests/FilmCubeTest.java tests/LaunchGateTest.java
+javac -d build/test-classes src/main/java/com/ecam/gc100/FilmCube.java src/main/java/com/ecam/gc100/LaunchGate.java src/main/java/com/ecam/gc100/Horizon.java tests/FilmCubeTest.java tests/LaunchGateTest.java tests/HorizonTest.java
 java -cp build/test-classes com.ecam.gc100.FilmCubeTest
 java -cp build/test-classes com.ecam.gc100.LaunchGateTest
+java -cp build/test-classes com.ecam.gc100.HorizonTest
 ```
 
 </details>

@@ -54,15 +54,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * GC100 E-Cam v7.0 — Flagship Leica/Canon-Inspired Obsidian Glass UI + 16MP Electronic Rolling Shutter + 1080p Video.
+ * GC100 E-Cam viewfinder: 16 MP electronic rolling shutter, film recipes and 1080p video.
  *
- * v7.0 Modern UI & UX Polish:
- *  - Dimmed Low-Profile system nav bar + unobstructed gallery-aligned 4:3 framing left of the right rail
- *  - Obsidian vertical-gradient floating glass pills with 1px hairline specular borders & tactile press feedback
- *  - Two-line Leica/Hasselblad floating Exposure Dock (SHUTTER / IRIS / ISO / EV / FOCAL) + swipe-to-scrub EV
- *  - Swipe-UP gesture on viewfinder opens Live GPU Film Stock Filmstrip; Double-Tap resets Center CAF
- *  - Smooth GPU-accelerated Slide/Fade animations on trays & Q Dashboard + active amber override glow
- *  - True BitmapShader rounded-squircle Playback Thumbnail + de-cluttered Canon PRO HUD (top status pills + clean EV scale)
+ * UI principles (Fujifilm and Canon inspired):
+ *  - Quiet by default: values show in white; anything you have overridden turns amber.
+ *  - One touch to change, one hold to reset: dock segments, Q tiles and Pro chips.
+ *  - Only the EV readout scrubs exposure; other readouts are tap-only.
+ *  - INFO cycles Standard, Pro (your chosen guides: grid, level, histogram, EV scale,
+ *    center mark) and Clean. Status that needs attention (timer, low battery) appears
+ *    only when it applies.
+ *  - A tap that closes a panel never also focuses.
  */
 public class MainActivity extends Activity {
 
@@ -201,11 +202,24 @@ public class MainActivity extends Activity {
     private LinearLayout topFlashPill;
     private FlashBoltView topFlashIcon;
     private TextView topFlashTxt;
-    private LinearLayout topBattPill;
-    private BatteryIconView topBattIcon;
-    private TextView topBattTxt;
+    private TextView topTimerPill;
     private LinearLayout proStatusPill;
-    private TextView proChipAf, proChipWb, proChipSteady;
+    private TextView proChipAf, proChipWb;
+
+    // Battery lives on the shutter rail, out of the frame
+    private LinearLayout railBattRow;
+    private BatteryIconView railBattIcon;
+    private TextView railBattTxt;
+
+    // Pro display guides (user picks what the Pro screen shows)
+    private static final int[] GUIDE_BITS = {
+            HudOverlayView.GUIDE_GRID, HudOverlayView.GUIDE_LEVEL, HudOverlayView.GUIDE_HIST,
+            HudOverlayView.GUIDE_EV, HudOverlayView.GUIDE_CENTER
+    };
+    private static final String[] GUIDE_NAMES = {"GRID", "LEVEL", "HISTOGRAM", "EV SCALE", "CENTER"};
+    private final Button[] guideBtns = new Button[GUIDE_BITS.length];
+    private int proGuides = HudOverlayView.GUIDES_DEFAULT;
+    private LevelSensor levelSensor;
     private TextView recBanner;
     private TextView toastText;
 
@@ -252,9 +266,10 @@ public class MainActivity extends Activity {
     private TextView dockLblTv, dockValTv;
     private TextView dockLblFnum, dockValFnum;
     private TextView dockValIso, dockValEv, dockValFocal;
-    private float dockSwipeDownX = 0f;
+    private float dockSwipeDownX = 0f, dockSwipeDownY = 0f;
     private int dockSwipeStartEv = 0;
     private boolean dockSwiped = false;
+    private boolean dockHeld = false;
 
     // Slide-Up Tactile Tray (Filmstrip / Shutter / ISO / EV / WB + Fujifilm 2D WB Shift)
     private LinearLayout bottomTray;
@@ -288,6 +303,8 @@ public class MainActivity extends Activity {
     // Viewfinder gesture tracking (Swipe-Up for Filmstrip, Double-Tap for Center CAF)
     private float vfDownX = 0f, vfDownY = 0f;
     private long lastVfTapMs = 0L;
+    // A tap that only dismisses a panel must not also focus or open the filmstrip.
+    private boolean vfDismissGesture = false;
 
     // Camera engine state
     private SecCameraBridge cam;
@@ -444,7 +461,11 @@ public class MainActivity extends Activity {
         glView.setToneIndex(toneIdx);
         glView.setBwTint(bwTint);
         glView.setNightGain(ISO_NIGHT_GAIN[isoIdx]);
+        hudView.setGuides(proGuides);
         hudView.setInfoLevel(savedInfoLevel);
+        levelSensor = new LevelSensor(this, new LevelSensor.Listener() {
+            @Override public void onLevel(float deg, boolean valid) { hudView.setLevel(deg, valid); }
+        });
         applyInfoScreenLayout();
         refreshAllUi();
         ImageProcessor.prewarmThumbsAsync(dcimDir, busy);
@@ -526,6 +547,7 @@ public class MainActivity extends Activity {
         minTvIdx = clampIdx(sp.getInt("min_tv_idx", 1), MIN_TV_LABELS.length);
         maxAutoIsoIdx = clampIdx(sp.getInt("max_iso_idx", 1), MAX_ISO_LABELS.length);
         savedInfoLevel = clampIdx(sp.getInt("info", HudOverlayView.INFO_CLEAN), 3);
+        proGuides = sp.getInt("pro_guides", HudOverlayView.GUIDES_DEFAULT) & 31;
     }
 
     private boolean isStockCameraDisabled() {
@@ -592,6 +614,7 @@ public class MainActivity extends Activity {
                 .putInt("min_tv_idx", minTvIdx)
                 .putInt("max_iso_idx", maxAutoIsoIdx)
                 .putInt("info", hudView != null ? hudView.getInfoLevel() : savedInfoLevel)
+                .putInt("pro_guides", proGuides)
                 .apply();
     }
 
@@ -629,18 +652,28 @@ public class MainActivity extends Activity {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    vfDismissGesture = false;
                     if (qOverlay.getVisibility() == View.VISIBLE) {
                         toggleQMenu(false);
+                        vfDismissGesture = true;
                         return true;
                     }
                     if (activeTray != TRAY_NONE) {
                         closeTray();
+                        vfDismissGesture = true;
                         return true;
                     }
                     vfDownX = event.getX();
                     vfDownY = event.getY();
                     return true;
+                } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+                    vfDismissGesture = false;
+                    return true;
                 } else if (event.getAction() == MotionEvent.ACTION_UP) {
+                    if (vfDismissGesture) {
+                        vfDismissGesture = false;
+                        return true;
+                    }
                     float dx = event.getX() - vfDownX;
                     float dy = event.getY() - vfDownY;
                     if (dy < -95f && Math.abs(dy) > Math.abs(dx) * 1.4f) {
@@ -748,61 +781,64 @@ public class MainActivity extends Activity {
         flLp.leftMargin = 10;
         topBarRow.addView(topFlashPill, flLp);
 
-        // Live Vector Battery % Pill (v10.0 — tap for status, hold for instant Eco Sleep!)
-        topBattPill = new LinearLayout(this);
-        topBattPill.setOrientation(LinearLayout.HORIZONTAL);
-        topBattPill.setGravity(Gravity.CENTER_VERTICAL);
-        topBattPill.setPadding(12, 0, 14, 0);
-        topBattPill.setBackgroundDrawable(makeGlassPill(24, false));
-
-        topBattIcon = new BatteryIconView(this);
-        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(26, 15);
-        biLp.rightMargin = 7;
-        topBattPill.addView(topBattIcon, biLp);
-
-        topBattTxt = new TextView(this);
-        topBattTxt.setText("--%");
-        topBattTxt.setTextColor(Color.parseColor("#E4EAEF"));
-        topBattTxt.setTextSize(13f);
-        topBattTxt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        topBattTxt.setSingleLine(true);
-        topBattPill.addView(topBattTxt);
-
-        attachPressFeel(topBattPill);
-        topBattPill.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                showToast("Battery " + battPct + "%" + (battCharging ? " (CHG)" : "")
-                        + "  •  Eco-Idle: " + (ecoIdleEnabled ? "ON" : "OFF") + "  (Hold to sleep)");
-            }
+        // Self-timer reminder: appears only while a timer is set, so it never surprises you
+        topTimerPill = new TextView(this);
+        topTimerPill.setTextColor(AMBER);
+        topTimerPill.setTextSize(13f);
+        topTimerPill.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        topTimerPill.setGravity(Gravity.CENTER);
+        topTimerPill.setSingleLine(true);
+        topTimerPill.setPadding(16, 0, 16, 0);
+        topTimerPill.setBackgroundDrawable(makeGlassPill(24, true));
+        topTimerPill.setVisibility(View.GONE);
+        attachPressFeel(topTimerPill);
+        topTimerPill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cycleTimer(); }
         });
-        topBattPill.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override public boolean onLongClick(View v) {
-                if (!videoRecorder.isRecording() && !busy.get() && !slitActive) {
-                    enterEcoSleep();
-                }
-                return true;
-            }
+        topTimerPill.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { timerIdx = 0; savePrefs(); refreshAllUi(); showToast("Self-timer off"); return true; }
         });
-        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(-2, 52);
-        btLp.leftMargin = 10;
-        topBarRow.addView(topBattPill, btLp);
+        LinearLayout.LayoutParams tmLp = new LinearLayout.LayoutParams(-2, 52);
+        tmLp.leftMargin = 10;
+        topBarRow.addView(topTimerPill, tmLp);
 
-        // Sleek PRO HUD Status Pill (tucked cleanly beside Flash pill — zero bottom-bar clutter!)
+        // Pro shortcuts: focus and white balance, one tap away (hold to reset)
         proStatusPill = new LinearLayout(this);
         proStatusPill.setOrientation(LinearLayout.HORIZONTAL);
         proStatusPill.setGravity(Gravity.CENTER_VERTICAL);
-        proStatusPill.setPadding(16, 0, 16, 0);
-        proStatusPill.setBackgroundDrawable(makeGlassPill(22, false));
+        proStatusPill.setBackgroundDrawable(makeGlassPill(24, false));
 
-        proChipAf = makeMiniStatusChip("CAF", MINT);
-        proChipWb = makeMiniStatusChip("AWB", Color.parseColor("#CFD8DC"));
-        proChipSteady = makeMiniStatusChip("DR400", GOLD);
+        proChipAf = makeMiniStatusChip("CAF", Color.WHITE);
+        proChipAf.setTextSize(13f);
+        proChipAf.setPadding(18, 0, 14, 0);
+        proChipAf.setGravity(Gravity.CENTER);
+        attachPressFeel(proChipAf);
+        proChipAf.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { selectAfMode((afModeIdx + 1) % AF_LABELS.length); }
+        });
+        proChipAf.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { selectAfMode(0); return true; }
+        });
 
-        proStatusPill.addView(proChipAf, marginLp(0, 0, 14, 0));
-        proStatusPill.addView(proChipWb, marginLp(0, 0, 14, 0));
-        proStatusPill.addView(proChipSteady);
+        proChipWb = makeMiniStatusChip("AWB", Color.WHITE);
+        proChipWb.setTextSize(13f);
+        proChipWb.setPadding(14, 0, 18, 0);
+        proChipWb.setGravity(Gravity.CENTER);
+        attachPressFeel(proChipWb);
+        proChipWb.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleTray(TRAY_WB); }
+        });
+        proChipWb.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { resetWhiteBalance(); return true; }
+        });
 
-        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(-2, 44);
+        proStatusPill.addView(proChipAf, new LinearLayout.LayoutParams(-2, -1));
+        View chipDiv = new View(this);
+        chipDiv.setBackgroundColor(Color.argb(46, 255, 255, 255));
+        proStatusPill.addView(chipDiv, new LinearLayout.LayoutParams(1, 24));
+        proStatusPill.addView(proChipWb, new LinearLayout.LayoutParams(-2, -1));
+
+        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(-2, 52);
         psLp.leftMargin = 10;
         topBarRow.addView(proStatusPill, psLp);
 
@@ -862,37 +898,48 @@ public class MainActivity extends Activity {
         LinearLayout segTv = makeDockTwoLine("SHUTTER", "--", Color.WHITE, 15.5f);
         dockLblTv = (TextView) segTv.getChildAt(0);
         dockValTv = (TextView) segTv.getChildAt(1);
-        attachDockTapOrSwipe(segTv, new Runnable() {
+        attachDockControl(segTv, new Runnable() {
             @Override public void run() {
                 if (currentMode == MODE_PHOTO && hiRes16Mp) toggleTray(TRAY_TV);
-                else showToast("Manual Shutter Speed is for 16MP mode");
+                else showToast("Manual shutter needs 16 MP photo mode");
             }
-        });
+        }, new Runnable() {
+            @Override public void run() {
+                if (currentMode == MODE_PHOTO && hiRes16Mp && tvIdx != 0) selectShutterSpeed(0);
+            }
+        }, false);
 
         LinearLayout segF = makeDockTwoLine("IRIS", "F2.8", Color.parseColor("#B0BEC5"), 15.0f);
         dockLblFnum = (TextView) segF.getChildAt(0);
         dockValFnum = (TextView) segF.getChildAt(1);
-        attachDockTapOrSwipe(segF, new Runnable() {
-            @Override public void run() { showToast("Wide-Open Optical Lock (dead iris bypass)"); }
-        });
+        attachDockControl(segF, new Runnable() {
+            @Override public void run() { showToast("Aperture is fixed wide open"); }
+        }, null, false);
 
         LinearLayout segIso = makeDockTwoLine("ISO", "100", Color.WHITE, 15.5f);
         dockValIso = (TextView) segIso.getChildAt(1);
-        attachDockTapOrSwipe(segIso, new Runnable() {
+        attachDockControl(segIso, new Runnable() {
             @Override public void run() { toggleTray(TRAY_ISO); }
-        });
+        }, new Runnable() {
+            @Override public void run() { if (isoIdx != 0) { selectIso(0); showToast("ISO auto"); } }
+        }, false);
 
         LinearLayout segEv = makeDockTwoLine("EV", "0.0", Color.WHITE, 15.5f);
         dockValEv = (TextView) segEv.getChildAt(1);
-        attachDockTapOrSwipe(segEv, new Runnable() {
+        // EV is the only dock control that scrubs: drag sideways, hold to zero
+        attachDockControl(segEv, new Runnable() {
             @Override public void run() { toggleTray(TRAY_EV); }
-        });
+        }, new Runnable() {
+            @Override public void run() { if (currentEv != 0) { setEv(0); showToast("EV 0"); } }
+        }, true);
 
         LinearLayout segMm = makeDockTwoLine("FOCAL", "23mm", CYAN, 15.5f);
         dockValFocal = (TextView) segMm.getChildAt(1);
-        attachDockTapOrSwipe(segMm, new Runnable() {
+        attachDockControl(segMm, new Runnable() {
             @Override public void run() { jumpNextPrimeFocal(); }
-        });
+        }, new Runnable() {
+            @Override public void run() { jumpToZoomStep(PRIME_STEPS[0]); }
+        }, false);
 
         bottomDock.addView(segTv, new LinearLayout.LayoutParams(0, -1, 1.15f));
         bottomDock.addView(makeDockDivider());
@@ -1008,7 +1055,7 @@ public class MainActivity extends Activity {
                 savePrefs();
                 refreshAllUi();
                 applyFujiIspAsync();
-                showToast("WB Shift Reset (0, 0)");
+                showToast("WB shift reset");
             }
         });
         wbInfoCol.addView(wbResetBtn);
@@ -1037,8 +1084,42 @@ public class MainActivity extends Activity {
         rightRail = new LinearLayout(this);
         rightRail.setOrientation(LinearLayout.VERTICAL);
         rightRail.setGravity(Gravity.CENTER_HORIZONTAL);
-        rightRail.setPadding(14, 18, 14, 18);
+        rightRail.setPadding(14, 10, 14, 18);
         rightRail.setBackgroundDrawable(makeRightRailGradient());
+
+        // Battery: small and out of the frame, at the top of the shutter rail.
+        // Tap for details, hold for standby.
+        railBattRow = new LinearLayout(this);
+        railBattRow.setOrientation(LinearLayout.HORIZONTAL);
+        railBattRow.setGravity(Gravity.CENTER);
+        railBattIcon = new BatteryIconView(this);
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(24, 13);
+        biLp.rightMargin = 6;
+        railBattRow.addView(railBattIcon, biLp);
+        railBattTxt = new TextView(this);
+        railBattTxt.setText("--%");
+        railBattTxt.setTextColor(Color.argb(210, 228, 234, 239));
+        railBattTxt.setTextSize(11.5f);
+        railBattTxt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        railBattTxt.setSingleLine(true);
+        railBattRow.addView(railBattTxt);
+        railBattRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showToast("Battery " + battPct + "%" + (battCharging ? " · charging" : "")
+                        + " · Eco-idle " + (ecoIdleEnabled ? "on" : "off") + " · Hold for standby");
+            }
+        });
+        railBattRow.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                if (!videoRecorder.isRecording() && !busy.get() && !slitActive) {
+                    enterEcoSleep();
+                }
+                return true;
+            }
+        });
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(-1, 30);
+        brLp.bottomMargin = 8;
+        rightRail.addView(railBattRow, brLp);
 
         // True BitmapShader Rounded-Squircle Playback Thumbnail (zero square-corner bleed!)
         thumbView = new RoundedThumbView(this);
@@ -1154,11 +1235,17 @@ public class MainActivity extends Activity {
         hdr1.setOrientation(LinearLayout.HORIZONTAL);
         hdr1.setGravity(Gravity.CENTER_VERTICAL);
         TextView t1 = new TextView(this);
-        t1.setText("Q   QUICK CONTROL");
+        t1.setText("QUICK MENU");
         t1.setTextColor(AMBER);
         t1.setTextSize(16.5f);
         t1.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
         hdr1.addView(t1, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView hint1 = new TextView(this);
+        hint1.setText("Amber = changed · Hold a tile to reset");
+        hint1.setTextColor(SLATE_TXT);
+        hint1.setTextSize(11.5f);
+        hint1.setSingleLine(true);
+        hdr1.addView(hint1, marginLp(0, 0, 16, 0));
         Button done1 = makePillButton("DONE", Color.parseColor("#252C38"), Color.WHITE, 14f);
         done1.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); }
@@ -1192,25 +1279,40 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_FILM); }
         });
         qValLook = (TextView) tileLook.getChildAt(1);
+        attachTileReset(tileLook, new Runnable() {
+            @Override public void run() {
+                selectFilmLook(FilmLooks.LOOK_STD);
+                showToast("Film look reset · " + FilmLooks.LOOK_NAMES[FilmLooks.LOOK_STD]);
+            }
+        });
 
         tileTv = makeBigTile(row1, "SHUTTER Tv", "AUTO", true, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 toggleQMenu(false);
                 if (currentMode == MODE_PHOTO && hiRes16Mp) openTray(TRAY_TV);
-                else showToast("Manual Tv is for 16MP mode");
+                else showToast("Manual shutter needs 16 MP photo mode");
             }
         });
         qValTv = (TextView) tileTv.getChildAt(1);
+        attachTileReset(tileTv, new Runnable() {
+            @Override public void run() { selectShutterSpeed(0); }
+        });
 
         tileIso = makeBigTile(row1, "ISO", "AUTO", true, new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_ISO); }
         });
         qValIso = (TextView) tileIso.getChildAt(1);
+        attachTileReset(tileIso, new Runnable() {
+            @Override public void run() { selectIso(0); showToast("ISO auto"); }
+        });
 
         tileWb = makeBigTile(row1, "WHITE BAL", "AWB", false, new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_WB); }
         });
         qValWb = (TextView) tileWb.getChildAt(1);
+        attachTileReset(tileWb, new Runnable() {
+            @Override public void run() { resetWhiteBalance(); }
+        });
         qMainPage.addView(row1, marginLpFull(0, 0, 0, 12));
 
         // Row 2: 4 Big Cards -> Instant Cycles + System Page
@@ -1220,21 +1322,30 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { selectAfMode((afModeIdx + 1) % AF_LABELS.length); }
         });
         qValAf = (TextView) tileAf.getChildAt(1);
+        attachTileReset(tileAf, new Runnable() {
+            @Override public void run() { selectAfMode(0); }
+        });
 
         tileXenon = makeBigTile(row2, "XENON FLASH", "OFF", true, new View.OnClickListener() {
             @Override public void onClick(View v) { cycleXenonMode(); }
         });
         qValXenon = (TextView) tileXenon.getChildAt(1);
+        attachTileReset(tileXenon, new Runnable() {
+            @Override public void run() { setXenonMode(0); }
+        });
 
         tileSteady = makeBigTile(row2, "GYRO STEADY", "AUTO", true, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 steadyMode = (steadyMode + 1) % STEADY_LABELS.length;
                 savePrefs();
                 refreshAllUi();
-                showToast("Gyro Steady-Trigger: " + STEADY_LABELS[steadyMode]);
+                showToast("Steady trigger: " + STEADY_LABELS[steadyMode]);
             }
         });
         qValSteady = (TextView) tileSteady.getChildAt(1);
+        attachTileReset(tileSteady, new Runnable() {
+            @Override public void run() { steadyMode = 0; savePrefs(); refreshAllUi(); showToast("Steady trigger: AUTO"); }
+        });
 
         makeBigTile(row2, "SYSTEM", "MORE ▸", false, new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1286,7 +1397,7 @@ public class MainActivity extends Activity {
                 savePrefs();
                 refreshAllUi();
                 applyFujiIspAsync();
-                showToast(dr400 ? "Hardware WDR: DR400 ON" : "Hardware WDR: DR100 STD");
+                showToast(dr400 ? "Dynamic range DR400" : "Dynamic range DR100");
             }
         });
         qValDr = (TextView) tileDr.getChildAt(1);
@@ -1297,17 +1408,13 @@ public class MainActivity extends Activity {
                 savePrefs();
                 refreshAllUi();
                 applyFujiIspAsync();
-                showToast("12-bit Sharpness: " + SHARP_LABELS[sharpMode]);
+                showToast("Sharpness: " + SHARP_LABELS[sharpMode]);
             }
         });
         qValSharp = (TextView) tileSharp.getChildAt(1);
 
         tileTimer = makeBigTile(sRow1, "SELF-TIMER", "OFF", false, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                timerIdx = (timerIdx + 1) % TIMER_SECS.length;
-                savePrefs();
-                refreshAllUi();
-            }
+            @Override public void onClick(View v) { cycleTimer(); }
         });
         qValTimer = (TextView) tileTimer.getChildAt(1);
         qSysPage.addView(sRow1, marginLpFull(0, 0, 0, 12));
@@ -1324,7 +1431,7 @@ public class MainActivity extends Activity {
                 bootLaunch = !bootLaunch;
                 savePrefs();
                 refreshAllUi();
-                showToast(bootLaunch ? "Auto-open on boot: ON" : "Auto-open on boot: OFF");
+                showToast(bootLaunch ? "Open on boot: on" : "Open on boot: off");
             }
         });
         qValBoot = (TextView) tileBoot.getChildAt(1);
@@ -1346,6 +1453,34 @@ public class MainActivity extends Activity {
         });
         qValSound = (TextView) tileSound.getChildAt(1);
         qSysPage.addView(sRow2, marginLpFull(0, 0, 0, 12));
+
+        // Pro display: choose which guides the Pro screen shows (Fujifilm-style custom display)
+        LinearLayout gRow = new LinearLayout(this);
+        gRow.setOrientation(LinearLayout.HORIZONTAL);
+        gRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView gLbl = new TextView(this);
+        gLbl.setText("PRO DISPLAY");
+        gLbl.setTextColor(SLATE_TXT);
+        gLbl.setTextSize(11f);
+        gLbl.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        gLbl.setSingleLine(true);
+        gRow.addView(gLbl, new LinearLayout.LayoutParams(130, -2));
+        for (int i = 0; i < GUIDE_BITS.length; i++) {
+            final int bit = GUIDE_BITS[i];
+            Button gb = makePillButton(GUIDE_NAMES[i], Color.parseColor("#1B2330"), Color.WHITE, 12f);
+            gb.setSingleLine(true);
+            gb.setPadding(6, 4, 6, 4);
+            gb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { toggleGuide(bit); }
+            });
+            guideBtns[i] = gb;
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, -1, 1f);
+            if (i < GUIDE_BITS.length - 1) glp.rightMargin = 8;
+            gRow.addView(gb, glp);
+        }
+        qSysPage.addView(gRow, new LinearLayout.LayoutParams(-1, 46));
+        View gGap = new View(this);
+        qSysPage.addView(gGap, new LinearLayout.LayoutParams(1, 12));
 
         // Compact bottom utility row (Wi-Fi ADB + Hack Lab + Superfine+ badge)
         LinearLayout sRow3 = new LinearLayout(this);
@@ -1372,7 +1507,7 @@ public class MainActivity extends Activity {
                 ecoIdleEnabled = !ecoIdleEnabled;
                 savePrefs();
                 refreshAllUi();
-                showToast(ecoIdleEnabled ? "Eco-Idle Power Saver: ON (25s dim / 90s sleep)" : "Eco-Idle Power Saver: OFF");
+                showToast(ecoIdleEnabled ? "Eco-idle on · dims at 25 s, standby at 90 s" : "Eco-idle off");
             }
         });
         sRow3.addView(sysEcoBtn, marginLp(0, 0, 10, 0));
@@ -1474,7 +1609,7 @@ public class MainActivity extends Activity {
                     savePrefs();
                     refreshAllUi();
                     openTray(TRAY_FILM);
-                    showToast("Fuji Film Grain: " + FilmLooks.GRAIN_LABELS[grainLevel]);
+                    showToast("Grain: " + FilmLooks.GRAIN_LABELS[grainLevel]);
                 }
             });
             trayBtn2.setVisibility(View.VISIBLE);
@@ -1488,7 +1623,7 @@ public class MainActivity extends Activity {
                     refreshAllUi();
                     applyFujiIspAsync();
                     openTray(TRAY_FILM);
-                    showToast("Fuji Tone Curve: " + FilmLooks.TONE_LABELS[toneIdx]);
+                    showToast("Tone: " + FilmLooks.TONE_LABELS[toneIdx]);
                 }
             });
             trayActionBtn.setVisibility(View.VISIBLE);
@@ -1502,7 +1637,7 @@ public class MainActivity extends Activity {
                         savePrefs();
                         refreshAllUi();
                         openTray(TRAY_FILM);
-                        showToast("ACROS Toning: " + FilmLooks.BW_TINT_LABELS[bwTint]);
+                        showToast("ACROS tint: " + FilmLooks.BW_TINT_LABELS[bwTint]);
                     }
                 });
             } else {
@@ -1760,31 +1895,47 @@ public class MainActivity extends Activity {
         return seg;
     }
 
-    /** Lets every bottom dock segment support BOTH tactile tap AND horizontal EV swipe-scrubbing! */
-    private void attachDockTapOrSwipe(View v, final Runnable onTap) {
+    /**
+     * Dock segment touch: tap opens its control, hold resets it to auto, and only
+     * the EV segment scrubs exposure when dragged sideways (no accidental EV
+     * changes from brushing the shutter or ISO readouts).
+     */
+    private void attachDockControl(final View v, final Runnable onTap, final Runnable onHold, final boolean scrubEv) {
+        final Runnable holdTask = new Runnable() {
+            @Override public void run() {
+                dockHeld = true;
+                v.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
+                if (onHold != null) onHold.run();
+            }
+        };
         v.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View view, MotionEvent e) {
-                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                int a = e.getAction();
+                if (a == MotionEvent.ACTION_DOWN) {
                     dockSwipeDownX = e.getRawX();
+                    dockSwipeDownY = e.getRawY();
                     dockSwipeStartEv = currentEv;
                     dockSwiped = false;
-                    view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(70).start();
+                    dockHeld = false;
+                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(70).start();
+                    if (onHold != null) uiHandler.postDelayed(holdTask, 550L);
                     return true;
-                } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                } else if (a == MotionEvent.ACTION_MOVE) {
                     float dx = e.getRawX() - dockSwipeDownX;
-                    if (Math.abs(dx) > 32f) {
+                    float dy = e.getRawY() - dockSwipeDownY;
+                    if (Math.hypot(dx, dy) > 18f) uiHandler.removeCallbacks(holdTask);
+                    if (scrubEv && !dockHeld && Math.abs(dx) > 28f) {
                         dockSwiped = true;
-                        int stepDelta = Math.round(dx / 42f);
-                        int nextEv = Math.max(-6, Math.min(6, dockSwipeStartEv + stepDelta));
-                        if (nextEv != currentEv) {
-                            setEv(nextEv);
-                            showToast(String.format(Locale.US, "EV %+.1f", nextEv / 3f));
-                        }
+                        int nextEv = Math.max(-6, Math.min(6, dockSwipeStartEv + Math.round(dx / 42f)));
+                        if (nextEv != currentEv) setEv(nextEv);
                     }
                     return true;
-                } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    uiHandler.removeCallbacks(holdTask);
                     view.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
-                    if (!dockSwiped && e.getAction() == MotionEvent.ACTION_UP) {
+                    float dx = e.getRawX() - dockSwipeDownX;
+                    float dy = e.getRawY() - dockSwipeDownY;
+                    if (a == MotionEvent.ACTION_UP && !dockSwiped && !dockHeld && Math.hypot(dx, dy) < 40f) {
                         onTap.run();
                     }
                     return true;
@@ -1792,6 +1943,69 @@ public class MainActivity extends Activity {
                 return false;
             }
         });
+    }
+
+    /** Q tiles: hold to return the setting to its default. */
+    private void attachTileReset(View tile, final Runnable reset) {
+        tile.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { reset.run(); return true; }
+        });
+    }
+
+    private void resetWhiteBalance() {
+        wbShiftAB = 0;
+        wbShiftGM = 0;
+        if (wbShiftGrid != null) wbShiftGrid.setShift(0, 0);
+        selectWb(0);
+        if (activeTray == TRAY_WB) openTray(TRAY_WB);
+        showToast("White balance reset · AWB");
+    }
+
+    private void cycleTimer() {
+        timerIdx = (timerIdx + 1) % TIMER_SECS.length;
+        savePrefs();
+        refreshAllUi();
+        int ts = TIMER_SECS[timerIdx];
+        showToast(ts == 0 ? "Self-timer off" : ("Self-timer " + ts + " s"));
+    }
+
+    private void toggleGuide(int bit) {
+        proGuides ^= bit;
+        hudView.setGuides(proGuides);
+        savePrefs();
+        refreshAllUi();
+        applyInfoScreenLayout();
+        if (bit == HudOverlayView.GUIDE_HIST) syncPreviewFeed();
+        boolean on = (proGuides & bit) != 0;
+        if (on && bit == HudOverlayView.GUIDE_LEVEL && levelSensor != null && !levelSensor.available()) {
+            showToast("No motion sensor for the level");
+        } else if (on && hudView.getInfoLevel() != HudOverlayView.INFO_PRO) {
+            showToast("Shown on the Pro display · press INFO");
+        }
+    }
+
+    /** Preview frames are copied only while the histogram needs them (16 MP photo). */
+    private void syncPreviewFeed() {
+        if (currentMode != MODE_PHOTO || cam == null || busy.get()) return;
+        final boolean needPrevCb = hudView.showsGuide(HudOverlayView.GUIDE_HIST);
+        camExec.execute(new Runnable() {
+            @Override public void run() {
+                if (cam == null || busy.get()) return;
+                try {
+                    if (needPrevCb) attachPreviewBuffers(cam);
+                    else cam.setPreviewCallbackWithBuffer(null);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    /** The accelerometer runs only while the level is actually on screen. */
+    private void syncLevelSensor() {
+        if (levelSensor == null || hudView == null) return;
+        boolean want = resumed && !ecoSleeping && (reviewLayer == null || reopening != null)
+                && hudView.showsGuide(HudOverlayView.GUIDE_LEVEL);
+        if (want) levelSensor.start(getWindowManager().getDefaultDisplay().getRotation());
+        else levelSensor.stop();
     }
 
     private void attachPressFeel(View v) {
@@ -1937,21 +2151,10 @@ public class MainActivity extends Activity {
         hudView.setInfoLevel(next);
         savePrefs();
         applyInfoScreenLayout();
-        String[] names = {"INFO: Clean View", "INFO: Canon Pro HUD", "INFO: Pure Viewfinder"};
+        String[] names = {"Display · Standard", "Display · Pro", "Display · Clean"};
         showToast(names[next]);
-        // Dynamically enable/disable NV21 preview buffers in 16MP mode (0 CPU copy when histogram is off!)
-        if (currentMode == MODE_PHOTO && cam != null && !busy.get()) {
-            final boolean needPrevCb = (next == HudOverlayView.INFO_PRO);
-            camExec.execute(new Runnable() {
-                @Override public void run() {
-                    if (cam == null || busy.get()) return;
-                    try {
-                        if (needPrevCb) attachPreviewBuffers(cam);
-                        else cam.setPreviewCallbackWithBuffer(null);
-                    } catch (Throwable ignored) {}
-                }
-            });
-        }
+        // NV21 preview copies run only while the histogram is visible (0 CPU copy otherwise)
+        syncPreviewFeed();
     }
 
     private void configureAutoIsoFloorHeaderButtons(final int reopenTray) {
@@ -1964,7 +2167,7 @@ public class MainActivity extends Activity {
                 savePrefs();
                 refreshAllUi();
                 openTray(reopenTray);
-                showToast("Anti-Blur Min Shutter: " + MIN_TV_LABELS[minTvIdx]);
+                showToast("Minimum shutter: " + MIN_TV_LABELS[minTvIdx]);
             }
         });
         trayBtn2.setVisibility(View.VISIBLE);
@@ -1976,7 +2179,7 @@ public class MainActivity extends Activity {
                 savePrefs();
                 refreshAllUi();
                 openTray(reopenTray);
-                showToast("Auto-ISO Max Ceiling: " + MAX_ISO_LABELS[maxAutoIsoIdx]);
+                showToast("Auto ISO limit: " + MAX_ISO_LABELS[maxAutoIsoIdx]);
             }
         });
     }
@@ -1994,7 +2197,9 @@ public class MainActivity extends Activity {
         topBarRow.setVisibility(pure ? View.GONE : View.VISIBLE);
         proStatusPill.setVisibility(pro ? View.VISIBLE : View.GONE);
         bottomDock.setVisibility((pure || trayOpen) ? View.GONE : View.VISIBLE);
-        proEvMeterWrap.setVisibility((pro && !trayOpen) ? View.VISIBLE : View.GONE);
+        proEvMeterWrap.setVisibility((hudView.showsGuide(HudOverlayView.GUIDE_EV) && !trayOpen) ? View.VISIBLE : View.GONE);
+        updateBatteryUi();
+        syncLevelSensor();
 
         rightRail.setBackgroundDrawable(pure ? null : makeRightRailGradient());
         qBtn.setVisibility(pure ? View.INVISIBLE : View.VISIBLE);
@@ -2030,16 +2235,33 @@ public class MainActivity extends Activity {
         boolean flashOn = (xenonMode > 0);
         topFlashPill.setBackgroundDrawable(makeGlassPill(24, flashOn));
         topFlashIcon.setFlashState(xenonMode);
-        topFlashTxt.setText(flashOn ? (XENON_LABELS[xenonMode] + " " + FLASH_PWR_LABELS[flashPowerIdx]) : "OFF");
-        topFlashTxt.setTextColor(xenonMode == 0 ? SLATE_TXT : (xenonMode == 1 ? AMBER : GOLD));
+        // Flash off is just a quiet icon; the label appears only when it fires
+        topFlashTxt.setText(flashOn ? (XENON_LABELS[xenonMode] + " " + FLASH_PWR_LABELS[flashPowerIdx]) : "");
+        topFlashTxt.setVisibility(flashOn ? View.VISIBLE : View.GONE);
+        topFlashTxt.setTextColor(xenonMode == 1 ? AMBER : GOLD);
+        topFlashPill.setPadding(flashOn ? 14 : 15, 0, flashOn ? 16 : 15, 0);
 
-        // Canon PRO status chips
+        int ts0 = TIMER_SECS[timerIdx];
+        topTimerPill.setText("SELF " + ts0 + "s");
+        topTimerPill.setVisibility(ts0 > 0 ? View.VISIBLE : View.GONE);
+
+        // Pro shortcuts: white when default, amber when you've overridden it
         proChipAf.setText(AF_LABELS[afModeIdx]);
+        proChipAf.setTextColor(afModeIdx == 0 ? Color.WHITE : AMBER);
+        boolean wbChanged = wbIdx > 0 || wbShiftAB != 0 || wbShiftGM != 0;
         String wbShiftStr = (wbShiftAB == 0 && wbShiftGM == 0) ? "" : (" " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
         proChipWb.setText(WB_LABELS[wbIdx] + wbShiftStr);
-        proChipSteady.setText(dr400 ? "DR400" : "DR100");
-        proChipSteady.setTextColor(dr400 ? GOLD : SLATE_TXT);
+        proChipWb.setTextColor(wbChanged ? AMBER : Color.WHITE);
         evScaleView.invalidate();
+
+        for (int i = 0; i < guideBtns.length; i++) {
+            if (guideBtns[i] == null) continue;
+            boolean on = (proGuides & GUIDE_BITS[i]) != 0;
+            guideBtns[i].setTextColor(on ? AMBER : SLATE_TXT);
+            guideBtns[i].setBackgroundDrawable(makeFlatPill(
+                    on ? Color.parseColor("#2A2014") : Color.parseColor("#151A22"), 18,
+                    on ? Color.argb(200, 255, 109, 0) : Color.argb(40, 255, 255, 255)));
+        }
 
         // Segmented Mode Bar
         qModeBtns[0].setText(hiRes16Mp ? "16MP" : "4MP");
@@ -2064,9 +2286,9 @@ public class MainActivity extends Activity {
         String wbTileVal = (wbShiftAB == 0 && wbShiftGM == 0)
                 ? WB_LABELS[wbIdx] : (WB_LABELS[wbIdx] + " " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
         setTileState(tileWb, qValWb, wbTileVal, wbMod, wbMod ? AMBER : Color.WHITE);
-        setTileState(tileAf, qValAf, AF_LABELS[afModeIdx], false, MINT);
+        setTileState(tileAf, qValAf, AF_LABELS[afModeIdx], afModeIdx != 0, afModeIdx != 0 ? AMBER : Color.WHITE);
         setTileState(tileXenon, qValXenon, XENON_LABELS[xenonMode], xenonMode > 0, xenonMode > 0 ? AMBER : Color.WHITE);
-        setTileState(tileSteady, qValSteady, STEADY_LABELS[steadyMode], steadyMode == 1, steadyMode != 2 ? MINT : SLATE_TXT);
+        setTileState(tileSteady, qValSteady, STEADY_LABELS[steadyMode], steadyMode != 0, steadyMode != 0 ? AMBER : Color.WHITE);
 
         setTileState(tileRes, qValRes, hiRes16Mp ? "16MP ROLL" : "4MP DUAL", hiRes16Mp, hiRes16Mp ? AMBER : CYAN);
         setTileState(tileDr, qValDr, dr400 ? "DR400 WDR" : "DR100 STD", dr400, dr400 ? GOLD : Color.WHITE);
@@ -2220,6 +2442,7 @@ public class MainActivity extends Activity {
         if (reviewLayer==null) gyroTrigger.start();
         loadLatestThumbnailAsync();
         if (boundSurfaceTexture != null) openCameraAsync();
+        syncLevelSensor();
     }
 
     @Override
@@ -2232,6 +2455,7 @@ public class MainActivity extends Activity {
         thumbView.invalidate();
         super.onPause();
         uiHandler.removeCallbacks(ecoCheckTask);
+        if (levelSensor != null) levelSensor.stop();
         try { unregisterReceiver(battReceiver); } catch (Throwable ignored) {}
         if (ecoDimmed || ecoSleeping) {
             ecoDimmed = false;
@@ -2254,17 +2478,16 @@ public class MainActivity extends Activity {
     }
 
     private void updateBatteryUi() {
-        if (topBattIcon == null || topBattTxt == null) return;
-        topBattIcon.setBattery(battPct, battCharging);
-        topBattTxt.setText(battPct + "%");
+        if (railBattIcon == null || railBattTxt == null) return;
+        boolean low = battPct <= 15 && !battCharging;
+        railBattIcon.setBattery(battPct, battCharging);
+        railBattTxt.setText(battPct + "%");
         int col = battCharging ? MINT
-                : (battPct <= 15 ? CRIMSON : (battPct <= 35 ? GOLD : Color.parseColor("#E4EAEF")));
-        topBattTxt.setTextColor(col);
-        if (battPct <= 15 && !battCharging) {
-            topBattPill.setBackgroundDrawable(makeFlatPill(Color.argb(225, 52, 16, 18), 24, CRIMSON));
-        } else {
-            topBattPill.setBackgroundDrawable(makeGlassPill(24, false));
-        }
+                : (low ? CRIMSON : (battPct <= 35 ? GOLD : Color.argb(210, 228, 234, 239)));
+        railBattTxt.setTextColor(col);
+        // The Clean display hides the battery until it actually needs attention
+        boolean pure = hudView != null && hudView.getInfoLevel() == HudOverlayView.INFO_PURE;
+        railBattRow.setVisibility((!pure || low) ? View.VISIBLE : View.INVISIBLE);
         if (ecoSleepPctTxt != null) {
             ecoSleepPctTxt.setText("BATTERY " + battPct + "%" + (battCharging ? "  •  CHARGING" : ""));
         }
@@ -2315,6 +2538,7 @@ public class MainActivity extends Activity {
             ecoSleepOverlay.setVisibility(View.VISIBLE);
         }
         gyroTrigger.stop();
+        if (levelSensor != null) levelSensor.stop();
         // CameraGlView uses RENDERMODE_WHEN_DIRTY, so stopping preview drops GPU to 0 fps cleanly
         // without tearing down the bound SurfaceTexture EGL context (enables <150ms instant wake!)
         camExec.execute(new Runnable() {
@@ -2345,12 +2569,13 @@ public class MainActivity extends Activity {
             if (ecoSleepOverlay != null) ecoSleepOverlay.setVisibility(View.GONE);
             if (reviewLayer!=null) return;
             gyroTrigger.start();
+            syncLevelSensor();
             camExec.execute(new Runnable() {
                 @Override public void run() {
                     if (cam == null || busy.get()) return;
                     try {
                         boolean isVideo = (currentMode == MODE_VIDEO);
-                        boolean needPrevCb = !isVideo && (currentMode != MODE_PHOTO || hudView.getInfoLevel() == HudOverlayView.INFO_PRO);
+                        boolean needPrevCb = !isVideo && (currentMode != MODE_PHOTO || hudView.showsGuide(HudOverlayView.GUIDE_HIST));
                         if (needPrevCb) attachPreviewBuffers(cam);
                         cam.startPreview();
                         engageContinuousAfIfEnabled(cam);
@@ -2497,7 +2722,7 @@ public class MainActivity extends Activity {
         c.setParameters(p);
 
         c.setPreviewTexture(boundSurfaceTexture);
-        boolean needPrevCb = !isVideo && (currentMode != MODE_PHOTO || hudView.getInfoLevel() == HudOverlayView.INFO_PRO);
+        boolean needPrevCb = !isVideo && (currentMode != MODE_PHOTO || hudView.showsGuide(HudOverlayView.GUIDE_HIST));
         if (needPrevCb) attachPreviewBuffers(c);
         else c.setPreviewCallbackWithBuffer(null);
         c.startPreview();
@@ -2680,7 +2905,7 @@ public class MainActivity extends Activity {
                             System.arraycopy(nv21, 0, latestNv21, 0, nv21.length);
                         }
                     }
-                    if (hudView.getInfoLevel() == HudOverlayView.INFO_PRO && (prevFrameCounter % 6 == 0) && !busy.get()) {
+                    if (hudView.showsGuide(HudOverlayView.GUIDE_HIST) && (prevFrameCounter % 6 == 0) && !busy.get()) {
                         hudView.updateFromNv21(nv21, curPrevW, curPrevH);
                     }
                     if (slitActive) processSlitFrame(nv21);
@@ -2713,6 +2938,7 @@ public class MainActivity extends Activity {
 
     private void releaseForReview() {
         gyroTrigger.stop();
+        if (levelSensor != null) levelSensor.stop();
         final long tap=reviewTap;
         camExec.execute(new Runnable() {
             public void run() {
@@ -2758,12 +2984,12 @@ public class MainActivity extends Activity {
                     cam.setParameters(p);
                     applyXenonIspRegisters(cam, mode > 0);
                     if (mode == 0) {
-                        showToast("Xenon Flash: OFF");
+                        showToast("Flash off");
                     } else {
                         int pop = cam.getXenonPopUpState();
                         int chg = cam.getXenonChargeState();
-                        String hint = (pop == 0) ? " (pop up flash!)" : (chg > 0 ? " (CHARGED!)" : " (charging...)");
-                        showToast("FLASH " + XENON_LABELS[mode] + " " + FLASH_PWR_LABELS[flashPowerIdx] + hint);
+                        String hint = (pop == 0) ? " · raise the flash" : (chg > 0 ? " · ready" : " · charging");
+                        showToast("Flash " + XENON_LABELS[mode] + " " + FLASH_PWR_LABELS[flashPowerIdx] + hint);
                     }
                 } catch (Throwable ignored) {}
             }
@@ -2775,7 +3001,7 @@ public class MainActivity extends Activity {
         if (!hiRes16Mp) tvIdx = 0;
         savePrefs();
         refreshAllUi();
-        showToast(hiRes16Mp ? "16MP Electronic Rolling Shutter" : "4MP Dual Capture Fallback");
+        showToast(hiRes16Mp ? "16 MP electronic shutter" : "4 MP dual capture");
         if (currentMode == MODE_PHOTO && cam != null) reconfigureCameraAsync();
     }
 
@@ -2783,7 +3009,7 @@ public class MainActivity extends Activity {
         tvIdx = clampIdx(idx, TV_LABELS.length);
         savePrefs();
         refreshAllUi();
-        showToast(tvIdx == 0 ? "Shutter: AUTO (MIN " + MIN_TV_LABELS[minTvIdx] + ")" : "Shutter Locked: " + TV_LABELS[tvIdx]);
+        showToast(tvIdx == 0 ? ("Shutter auto" + (minTvIdx > 0 ? " · min " + MIN_TV_LABELS[minTvIdx] : "")) : "Shutter " + TV_LABELS[tvIdx]);
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null || busy.get() || currentMode != MODE_PHOTO || !hiRes16Mp) return;
@@ -2824,11 +3050,11 @@ public class MainActivity extends Activity {
         savePrefs();
         refreshAllUi();
 
-        if (newMode == MODE_PHOTO) showToast(hiRes16Mp ? "16MP Electronic Shutter" : "4MP Dual Capture");
-        else if (newMode == MODE_VIDEO) showToast("VIDEO • 1080p 30fps");
-        else if (newMode == MODE_RAPID) showToast("RAPID • Instant 60fps Zero-Lag");
-        else if (newMode == MODE_DOUBLE) showToast("2X • Shoot Frame 1 for live ghost");
-        else if (newMode == MODE_SLIT) showToast("SLIT • Smooth 60fps " + (slitVertical ? "Vertical" : "Horizontal"));
+        if (newMode == MODE_PHOTO) showToast(hiRes16Mp ? "Photo · 16 MP" : "Photo · 4 MP");
+        else if (newMode == MODE_VIDEO) showToast("Video · 1080p 30 fps");
+        else if (newMode == MODE_RAPID) showToast("Rapid · instant capture from preview");
+        else if (newMode == MODE_DOUBLE) showToast("Double exposure · shoot the first frame");
+        else if (newMode == MODE_SLIT) showToast("Slit-scan · " + (slitVertical ? "vertical" : "horizontal"));
 
         boolean needReconfig = (oldMode != newMode) && (oldMode == MODE_PHOTO || newMode == MODE_PHOTO
                 || oldMode == MODE_VIDEO || newMode == MODE_VIDEO);
@@ -2884,9 +3110,9 @@ public class MainActivity extends Activity {
         glView.setNightGain(ISO_NIGHT_GAIN[idx]);
         savePrefs();
         refreshAllUi();
-        if (idx == 8) showToast("Unlocked Hardware ISO 5000 (M-9MO Max Gain)");
-        else if (idx == 9) showToast("Night Push H10K (HW 5000 + 1 EV Filmic)");
-        else if (idx == 10) showToast("Night Vision H20K (HW 5000 + 2 EV Filmic)");
+        if (idx == 8) showToast("ISO 5000 · sensor maximum");
+        else if (idx == 9) showToast("H10K · ISO 5000 + 1 EV push");
+        else if (idx == 10) showToast("H20K · ISO 5000 + 2 EV push");
         final int ispdIso = ISO_ISPD_BOOST[idx];
         camExec.execute(new Runnable() {
             @Override public void run() {
@@ -2962,9 +3188,12 @@ public class MainActivity extends Activity {
         for (int s : PRIME_STEPS) {
             if (s > currentZoomLevel) { nextStep = s; break; }
         }
-        final int target = nextStep;
+        jumpToZoomStep(nextStep);
+    }
+
+    private void jumpToZoomStep(final int target) {
         int mm = Math.round(23f * ZOOM_RATIOS[target] / 100f);
-        showToast("Prime: " + mm + "mm");
+        showToast(mm + " mm");
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null || busy.get()) return;
@@ -3435,7 +3664,7 @@ public class MainActivity extends Activity {
                             +" shutterToJpegMs="+(delivered[0]-pressed));
                     if (jpeg == null || jpeg.length == 0) {
                         failedShot(shot,null);
-                        showToast("Capture timeout — try again");
+                        showToast("Capture timed out · try again");
                     } else {
                         final GyroSteadyTrigger.Result sRes = steadyRes;
                         final String expTag;
@@ -3530,7 +3759,7 @@ public class MainActivity extends Activity {
                             cam.setParameters(pr);
                         } catch (Throwable ignored) {}
                     }
-                    if (hudView.getInfoLevel() == HudOverlayView.INFO_PRO) {
+                    if (hudView.showsGuide(HudOverlayView.GUIDE_HIST)) {
                         attachPreviewBuffers(cam);
                     }
                     cam.startPreview();
@@ -3594,7 +3823,7 @@ public class MainActivity extends Activity {
             doubleExpFirst = f1;
             hudView.setGhostOverlay(f1, 115);
             updateShutterVisual();
-            showToast("2X Frame 1 locked — shoot Frame 2");
+            showToast("First frame set · shoot the second");
         } else {
             final Bitmap f1 = doubleExpFirst;
             doubleExpFirst = null;
@@ -3625,7 +3854,7 @@ public class MainActivity extends Activity {
         slitPos = 0;
         slitActive = true;
         updateShutterVisual();
-        showToast("SLIT scanning... (press shutter to finish)");
+        showToast("Scanning · press the shutter to finish");
     }
 
     private void processSlitFrame(byte[] nv21) {
@@ -3679,7 +3908,7 @@ public class MainActivity extends Activity {
         slitPixels = null; slitBitmap = null;
         hudView.setLiveSlit(null, -1f, false);
         uiHandler.post(new Runnable() { @Override public void run() { updateShutterVisual(); } });
-        showToast("Saving Slit-Scan...");
+        showToast("Saving slit-scan…");
         procExec.execute(new Runnable() {
             @Override public void run() {
                 try {
@@ -4029,6 +4258,7 @@ public class MainActivity extends Activity {
             removeReview();
             hudView.setAfState(HudOverlayView.AF_IDLE);
             wakeFromEcoIdle();
+            syncLevelSensor();
             loadLatestThumbnailAsync();
         }
 
@@ -4040,6 +4270,7 @@ public class MainActivity extends Activity {
                 glView.afterNextFrame(null);
                 uiHandler.removeCallbacks(this);
                 gyroTrigger.stop();
+                syncLevelSensor();
                 camExec.execute(new Runnable() {
                     public void run() { releaseCameraOnWorker(); }
                 });
