@@ -1,6 +1,6 @@
 # GC100 E-Cam engineering handoff
 
-**Current app: E-Cam Studio 12.1** (`com.ecam.studio`, built by `tools/Build-Studio.ps1`, saves to `DCIM/ECamStudio`). It runs beside the original `com.ecam.gc100` 11.3 on the camera. On 23 December 2026 the user resumed device work, and the installed Studio 12.1 matched the local build by SHA-256. The sections below describe the 11.3 migration and remain useful for architecture and safeguards.
+**Current app: E-Cam Studio 12.2** (`com.ecam.studio`, built by `tools/Build-Studio.ps1`, saves to `DCIM/ECamStudio`). It runs beside the original `com.ecam.gc100` 11.3 on the camera. On 23 December 2026 the user resumed device work, and Studio 12.2 was installed and tested on the camera. Its Quick and Burst drives use timing-critical code in QuickBurst.java. Read [docs/v12.2.md](docs/v12.2.md) before changing it, and repeat the lab soak afterwards. Check exposure as well as arrival, because a badly timed burst delivers a photo with three times too much light. Daylight is still untested. The Lab button in the installed 11.3 fires the damaged mechanical shutter once, so do not use it. The sections below describe the 11.3 migration and remain useful for architecture and safeguards.
 
 **Continue from the root of codex/new-pc-handoff.** The app tree is the integrated v11.3 at f700090. The migration preserves the work without changing production code. Read [START-HERE.md](START-HERE.md) for restore, build and signing, and [the conversation](handoff/CONVERSATION.md) for the user's words and all three images. The user paused device work. The subsequent request was a PC migration. Do not deploy or run camera tests until the user resumes that work and confirms the device and lens are ready.
 
@@ -41,18 +41,18 @@ All Java paths below live under src/main/java/com/ecam/gc100/.
 | Viewfinder and touch | MainActivity.java, especially buildUi, buildModernQDashboard, openTray, closeTray, attachTileReset, toggleGuide, applyInfoScreenLayout, updateDockTelemetry and dispatchKeyEvent |
 | Guides and rendering | HudOverlayView.java, Horizon.java, LevelSensor.java and CameraGlView.java. Check syncPreviewFeed and syncLevelSensor on mode and lifecycle transitions. |
 | Exposure | ExposurePlanner.java and MainActivity.selectProgram, configureAndStartPreview, capturePhoto and zoom readback |
-| Hardware | SecCameraBridge.java, GyroSteadyTrigger.java and SecVideoRecorder.java |
+| Hardware | SecCameraBridge.java, QuickBurst.java, IspLine.java, FrameClock.java, DrivePolicy.java, GyroSteadyTrigger.java and SecVideoRecorder.java |
 | Boot and hardware keys | BootAndButtonReceiver.java, ShutterKeyService.java and LaunchGate.java |
 | Recipes and save path | FilmLooks.java, FilmCube.java, ImageProcessor.java, ParallelJpeg.java, StripGrader.java, JpegMetadata.java, src/main/rs/grade.rs and src/main/native/ |
 | Playback and transfer | PlaybackPanel.java, PlaybackActivity.java, MediaIndex.java, WifiPhotoServer.java and QrCodeGen.java |
-| Diagnostics | LabActivity.java, SaveTrials.java and tests/. Some actions operate real hardware. |
+| Diagnostics | LabActivity.java, SpeedLab.java, SaveTrials.java and tests/. Some actions operate real hardware. |
 
 ## Non-negotiable hardware safeguards from the project
 
 The Samsung Galaxy Camera EK-GC100 is a 2012 Exynos 4412 / Mali-400 device with Android 4.1.2, Samsung camera libraries, 1 GB RAM and 21× optical zoom. The shutter and aperture drive were reported damaged after a lens repair. Standard mechanical timing can overexpose the photo.
 
 - Keep Samsung stock Camera and BootCamera enabled. Disabling them can prevent boot completion. Preserve zero root calls at boot, the existing launch gate and all hardware safety guards.
-- Never write M-9MO ISP category 0x0F. Preserve the bridge guard and the electronic rolling-shutter pulse immediately before each 16 MP capture. The physical Xenon exception requires NIGHT mode and an actually raised flash. Flash starts OFF on cold launch.
+- Never write M-9MO ISP category 0x0F. Preserve the bridge guard and the electronic rolling-shutter pulse immediately before each 16 MP capture. The pulse must be read back from the ISP, because a write can report success without reaching it. The physical Xenon exception requires NIGHT mode and an actually raised flash. Flash starts OFF on cold launch.
 - Keep API 16 support, v1 JAR signing, wide-open aperture handling, preview callback requirements of creative modes, memory fallbacks and quality-94/EXIF save behavior. The release build uses build.ps1. The old Gradle smoke harness in handoff/evidence/screens only allocated a bitmap on API 34.
 - Read [historical hardware notes](handoff/history/v10.0/TECHNICAL.md) for context. Treat old deployment instructions, network addresses, performance claims and associated scripts as version-specific. Never blindly execute them.
 
@@ -64,7 +64,7 @@ On 23 December the integrated source passed all five offline Java suites and a f
 
 ## Next session
 
-1. Run the five host tests from the root. Verify the signing identity and full native build as described in START-HERE.md. Check the actual branch and preserve any new user edits.
+1. Run the seven host tests from the root. Verify the signing identity and full native build as described in START-HERE.md. Check the actual branch and preserve any new user edits.
 2. When device work is authorized, inspect 1184 × 720 usable landscape and 1280 × 720 physical display with a 96 px nav area. The archive's raw 720 × 1280 captures rotate 90 degrees counterclockwise for viewing. All three inline screenshots belong to v11.2. Obtain new integrated screenshots before drawing conclusions.
 3. Check Standard, Pro, Clean, Q, System, timer, low battery, longest film/flash/WB strings, exposure warnings, all guides, video and the 16:9 crop. Watch for clipping, overlap, washed-out text in daylight and hidden controls.
 4. Test panel dismissal without stray focus, EV-only drags, rapid close/reopen, long resets, Back, half-press and full-press, zoom settling, sleep/wake, review during save and return to shooting. Check histogram and level callbacks after mode switches, rotation and repeated capture.

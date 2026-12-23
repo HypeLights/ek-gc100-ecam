@@ -412,3 +412,39 @@ cleanup:
 #ifndef HOST_TEST
 #include "encode.h"
 #endif
+
+// Two fixed messages to the camera's image processor (0x1f on i2c-0), in the format of
+// Samsung's m9mo_write. The caller only picks one, so nothing else can ever be written.
+static long call3(long n,long a,long b,long c) {
+    register long r7 __asm__("r7")=n, r0 __asm__("r0")=a, r1 __asm__("r1")=b, r2 __asm__("r2")=c;
+    __asm__ volatile("svc 0":"+r"(r0):"r"(r7),"r"(r1),"r"(r2):"memory","cc");
+    return r0;
+}
+API(isp)(JNIEnv *e,jclass cls,jint which) {
+    static const unsigned char stabilize[5]={5,2,0x04,0x18,1}, transfer[5]={5,2,0x0c,0x09,2};
+    struct { unsigned short addr,flags,len; const unsigned char *data; } msg={0x1f,0,5,which==1?stabilize:transfer};
+    struct { void *list; unsigned count; } job={&msg,1};
+    static const char bus[]="/dev/i2c-0";
+    if (which!=1 && which!=2) return -1;
+    long fd=call3(5,(long)bus,2,0); // open, O_RDWR
+    if (fd<0) return (jint)fd;
+    long sent=call3(54,fd,0x0707,(long)&job); // ioctl, I2C_RDWR
+    call3(6,fd,0,0);
+    return (jint)sent;
+}
+
+// Keeps the bus busy with one read of the system mode register, so a command from the camera
+// driver waits until this ends. Clocks out extra bytes and writes nothing to the processor.
+API(ispHold)(JNIEnv *e,jclass cls,jint bytes) {
+    static unsigned char ask[5]={5,1,0x00,0x0b,1}, sink[4096];
+    struct { unsigned short addr,flags,len; unsigned char *data; } msg[2]={{0x1f,0,5,ask},{0x1f,1,0,sink}};
+    struct { void *list; unsigned count; } job={msg,2};
+    static const char bus[]="/dev/i2c-0";
+    if (bytes<2 || bytes>(jint)sizeof(sink)) return -1;
+    msg[1].len=(unsigned short)bytes;
+    long fd=call3(5,(long)bus,2,0);
+    if (fd<0) return (jint)fd;
+    long sent=call3(54,fd,0x0707,(long)&job);
+    call3(6,fd,0,0);
+    return (jint)sent;
+}

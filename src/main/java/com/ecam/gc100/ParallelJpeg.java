@@ -16,6 +16,10 @@ final class ParallelJpeg {
     private static final int WIDTH=4608, HEIGHT=3456, ROWS=144, INTERVALS=HEIGHT/ROWS;
     private static final int WORKERS=4;
     static native int postview(byte[] data,Bitmap dest);
+    /** Fixed ISP message: 1 raises the stabilizer interrupt, 2 repeats a preview transfer request. Returns 1 when sent. */
+    static native int isp(int which);
+    /** Occupies the ISP bus with one harmless read of this many bytes. Returns 2 when done. */
+    static native int ispHold(int bytes);
     private static native int offsets(byte[] src,int[] ranges);
     private static native int analyze(byte[] jpeg,int length,int[] info);
     private static native int join(byte[] jpeg,int length,int[] info,int[] carry,byte[] out,boolean last);

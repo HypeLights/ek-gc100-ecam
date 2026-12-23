@@ -193,6 +193,32 @@ public class ImageProcessor {
         }
     }
 
+    /** Reduced graded preview from four parallel strips, or the single-threaded path if the layout differs. */
+    /** Mean green level of a JPEG, 0 to 255, or -1 if it cannot be read. */
+    static double brightness(byte[] jpeg) {
+        BitmapFactory.Options o=new BitmapFactory.Options();
+        o.inSampleSize=16;
+        o.inPreferredConfig=Bitmap.Config.RGB_565;
+        Bitmap b=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,o);
+        if (b==null) return -1;
+        int[] px=new int[b.getWidth()*b.getHeight()];
+        b.getPixels(px,0,b.getWidth(),0,0,b.getWidth(),b.getHeight());
+        b.recycle();
+        long sum=0;
+        for (int v:px) sum+=(v>>8)&255;
+        return (double)sum/px.length;
+    }
+
+    static Bitmap quickPreview(byte[] jpeg,int look,int grain,int tone,float gain,int tint) {
+        ParallelJpeg.Frame frame=FilmLooks.needsCpuPass(look,grain,tone,gain) ? ParallelJpeg.open(jpeg) : null;
+        Bitmap small=frame==null ? null : frame.preview(GRADE_POOL,true);
+        if (small==null) return decodeInstantGradedThumb(jpeg,look,grain,tone,gain,tint);
+        int[] push=gain>1.01f ? buildFilmicPushLut(gain) : null;
+        ParallelJpeg.Recipe recipe=new ParallelJpeg.Recipe(look,grain,tone,push,gain>2f ? 200 : gain>1.01f ? 225 : 256,tint);
+        try { recipe.preview(small); } finally { recipe.close(); }
+        return small;
+    }
+
     private static void gradePreview(Bitmap bmp,int look,int grainLevel,int toneIdx,float nightGain,int bwTint) {
         Bitmap hm = FilmLooks.hasHalation(look) ? FilmLooks.buildHalationMap(bmp, look) : null;
         int w = bmp.getWidth(), h = bmp.getHeight();
@@ -234,6 +260,30 @@ public class ImageProcessor {
                 } finally { if (b!=null) b.recycle(); }
             }
         });
+    }
+
+    static byte[] readFile(File file) throws IOException {
+        long size=file.length();
+        if (size<4 || size>32*1024*1024) throw new IOException("JPEG size "+size);
+        byte[] data=new byte[(int)size];
+        java.io.DataInputStream in=new java.io.DataInputStream(new java.io.FileInputStream(file));
+        try { in.readFully(data); } finally { in.close(); }
+        return data;
+    }
+
+    /** Starts with SOI and ends with EOI, allowing a little padding after it. */
+    static boolean completeJpeg(File file) {
+        try {
+            java.io.RandomAccessFile in=new java.io.RandomAccessFile(file,"r");
+            try {
+                if (in.length()<4096 || in.readUnsignedShort()!=0xffd8) return false;
+                byte[] tail=new byte[64];
+                in.seek(in.length()-tail.length);
+                in.readFully(tail);
+                for (int i=tail.length-2;i>=0;i--) if (tail[i]==-1 && tail[i+1]==(byte)0xd9) return true;
+                return false;
+            } finally { in.close(); }
+        } catch (IOException e) { return false; }
     }
 
     public static File saveJpeg(Context ctx, File file, byte[] jpg) throws Exception {

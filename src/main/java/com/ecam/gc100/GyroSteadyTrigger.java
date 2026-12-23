@@ -36,6 +36,8 @@ public class GyroSteadyTrigger implements SensorEventListener {
     boolean stillForPreview(long now) {
         return registered && now-lastReadingMs<250 && now-lastMotionMs>500 && currentDegPerSec<5f;
     }
+    long lastMotion() { return lastMotionMs; }
+    boolean sensing(long now) { return registered && lastReadingMs>0 && now-lastReadingMs<250; }
     static long budgetMs(int zoomStep) { return zoomStep>=7 ? 400L : 80L; }
 
     private volatile float currentDegPerSec = 0f;

@@ -290,9 +290,9 @@ public class MainActivity extends Activity {
     private LinearLayout qMainPage, qSysPage;
     private Button[] qModeBtns = new Button[5];
     private LinearLayout tileLook, tileTv, tileIso, tileWb, tileAf, tileXenon, tileSteady;
-    private LinearLayout tileRes, tileDr, tileSharp, tileTimer, tileSlit, tileSound, tileDefCam, tileBoot;
+    private LinearLayout tileRes, tileDr, tileSharp, tileSlit, tileSound, tileDefCam, tileBoot;
     private TextView qValLook, qValTv, qValIso, qValWb, qValAf, qValXenon, qValSteady;
-    private TextView qValRes, qValDr, qValSharp, qValTimer, qValSlit, qValSound, qValDefCam, qValBoot;
+    private TextView qValRes, qValDr, qValSharp, qValSlit, qValSound, qValDefCam, qValBoot;
 
     // Viewfinder gesture tracking (Swipe-Up for Filmstrip, Double-Tap for Center CAF)
     private float vfDownX = 0f, vfDownY = 0f;
@@ -332,6 +332,24 @@ public class MainActivity extends Activity {
     private int afModeIdx = 0;
     private int timerIdx = 0;
     private int steadyMode = 0;
+    private int driveMode = DrivePolicy.QUALITY;
+    private volatile boolean fastReady; // The direct ISP line is open, which needs root.
+    private TextView qValDrive;
+    // One press during a capture is kept and fired as soon as the camera is ready.
+    private volatile boolean capturing, pendingShot, shutterHeld;
+    private volatile QuickBurst activeBurst;
+    private int quickStalls;
+    // Half-press locks exposure for a Quick shot, so the full press can fire at once.
+    private volatile QuickBurst armedBurst;
+    private volatile ExposurePlanner.Plan armedPlan;
+    private volatile boolean halfHeld;
+    private int armedFrames;
+    private long armedAt;
+    private volatile long focusedAt, focusTriedAt;
+    private volatile int focusedZoom;
+    private ExposurePlanner.Plan lastPlan;
+    private String lastPlanKey;
+    private long lastPlanAt;
     private boolean hiRes16Mp = true;
     private int tvIdx = 0;
     private int xenonMode = 0;
@@ -461,6 +479,7 @@ public class MainActivity extends Activity {
         dcimDir.mkdirs();
 
         loadPrefs();
+        recoverQuickFrames();
         handleLaunchIntent(getIntent());
         gyroTrigger = new GyroSteadyTrigger(this);
         buildUi();
@@ -534,6 +553,7 @@ public class MainActivity extends Activity {
         afModeIdx = clampIdx(sp.getInt("af", 0), AF_LABELS.length);
         timerIdx = clampIdx(sp.getInt("timer", 0), TIMER_SECS.length);
         steadyMode = clampIdx(sp.getInt("steady", 0), STEADY_LABELS.length);
+        driveMode = clampIdx(sp.getInt("drive", DrivePolicy.QUALITY), DrivePolicy.LABELS.length);
         hiRes16Mp = sp.getBoolean("hires_16mp", true);
         int oldTv=clampIdx(sp.getInt("tv_idx",0),LEGACY_TV_HAL.length);
         tvIdx=clampIdx(sp.getInt("tv_full_idx",oldTv<3?oldTv:TV_COUNT-LEGACY_TV_HAL[oldTv]),TV_COUNT);
@@ -606,6 +626,7 @@ public class MainActivity extends Activity {
                 .putInt("af", afModeIdx)
                 .putInt("timer", timerIdx)
                 .putInt("steady", steadyMode)
+                .putInt("drive", driveMode)
                 .putBoolean("hires_16mp", hiRes16Mp)
                 .putInt("tv_full_idx", tvIdx)
                 .putInt("xenon_mode", xenonMode)
@@ -1154,7 +1175,21 @@ public class MainActivity extends Activity {
         shutterBtn.addView(shutterCore, coreLp);
         attachPressFeel(shutterBtn);
         shutterBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { onShutterPressed(); }
+            @Override public void onClick(View v) { if (!holdToShoot()) onShutterPressed(); }
+        });
+        final View.OnTouchListener pressFeel=pressFeel();
+        shutterBtn.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v,MotionEvent e) {
+                if (e.getAction()==MotionEvent.ACTION_DOWN && !holdToShoot()) { halfHeld=true; armQuick(); }
+                else if ((e.getAction()==MotionEvent.ACTION_UP || e.getAction()==MotionEvent.ACTION_CANCEL) && halfHeld)
+                    // After the click that this release delivers.
+                    uiHandler.postDelayed(new Runnable() { public void run() { releaseHalfPress(); } },60);
+                if (holdToShoot() || shutterHeld) {
+                    if (e.getAction()==MotionEvent.ACTION_DOWN && holdToShoot()) { shutterHeld=true; onShutterPressed(); }
+                    else if (e.getAction()==MotionEvent.ACTION_UP || e.getAction()==MotionEvent.ACTION_CANCEL) releaseShutter();
+                }
+                return pressFeel.onTouch(v,e);
+            }
         });
         rightRail.addView(shutterBtn, new LinearLayout.LayoutParams(112, 112));
 
@@ -1356,17 +1391,14 @@ public class MainActivity extends Activity {
             @Override public void run() { if (xenonMode != 0) setXenonMode(0); }
         });
 
-        tileSteady = setting(row2,"Steady shot","Auto",new View.OnClickListener() {
+        LinearLayout tileDrive = setting(row2,"Drive","Quality",new View.OnClickListener() {
             @Override public void onClick(View v) {
-                steadyMode = (steadyMode + 1) % STEADY_LABELS.length;
-                savePrefs();
-                refreshAllUi();
-                showToast("Steady trigger: " + STEADY_LABELS[steadyMode]);
+                selectDrive((driveMode + 1) % DrivePolicy.LABELS.length);
             }
         });
-        qValSteady = (TextView) tileSteady.getChildAt(1);
-        attachTileReset(tileSteady, new Runnable() {
-            @Override public void run() { steadyMode = 0; savePrefs(); refreshAllUi(); showToast("Steady trigger: AUTO"); }
+        qValDrive = (TextView) tileDrive.getChildAt(1);
+        attachTileReset(tileDrive, new Runnable() {
+            @Override public void run() { selectDrive(DrivePolicy.QUALITY); }
         });
 
         setting(row2,"Camera settings","›",new View.OnClickListener() {
@@ -1465,10 +1497,19 @@ public class MainActivity extends Activity {
         });
         qValSharp = (TextView) tileSharp.getChildAt(1);
 
-        tileTimer = setting(sRow1,"Timer","Off",new View.OnClickListener() {
-            @Override public void onClick(View v) { cycleTimer(); }
+        // The timer has its own button on the shutter rail.
+        tileSteady = setting(sRow1,"Steady shot","Auto",new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                steadyMode = (steadyMode + 1) % STEADY_LABELS.length;
+                savePrefs();
+                refreshAllUi();
+                showToast("Steady trigger: " + STEADY_LABELS[steadyMode]);
+            }
         });
-        qValTimer = (TextView) tileTimer.getChildAt(1);
+        qValSteady = (TextView) tileSteady.getChildAt(1);
+        attachTileReset(tileSteady, new Runnable() {
+            @Override public void run() { steadyMode = 0; savePrefs(); refreshAllUi(); showToast("Steady trigger: AUTO"); }
+        });
 
         LinearLayout sRow2 = new LinearLayout(this);
         sRow2.setOrientation(LinearLayout.HORIZONTAL);
@@ -1566,7 +1607,7 @@ public class MainActivity extends Activity {
         labBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 toggleQMenu(false);
-                startActivity(new Intent(MainActivity.this, LabActivity.class));
+                startActivity(new Intent(MainActivity.this, LabActivity.class).putExtra("test","verify"));
             }
         });
         sRow3.addView(labBtn, marginLp(0, 0, 10, 0));
@@ -2190,8 +2231,10 @@ public class MainActivity extends Activity {
         else levelSensor.stop();
     }
 
-    private void attachPressFeel(View v) {
-        v.setOnTouchListener(new View.OnTouchListener() {
+    private void attachPressFeel(View v) { v.setOnTouchListener(pressFeel()); }
+
+    private View.OnTouchListener pressFeel() {
+        return new View.OnTouchListener() {
             @Override public boolean onTouch(View view, MotionEvent e) {
                 if (e.getAction() == MotionEvent.ACTION_DOWN) {
                     view.animate().scaleX(0.93f).scaleY(0.93f).setDuration(65).start();
@@ -2200,7 +2243,7 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
-        });
+        };
     }
 
 
@@ -2528,12 +2571,12 @@ public class MainActivity extends Activity {
         setSetting(qValAf, AF_NAMES[afModeIdx], afModeIdx != 0);
         setSetting(qValXenon, XENON_LABELS[xenonMode], xenonMode > 0);
         setSetting(qValSteady, STEADY_LABELS[steadyMode], steadyMode != 0);
+        setSetting(qValDrive, DrivePolicy.LABELS[driveMode], driveMode != DrivePolicy.QUALITY);
 
         setSetting(qValRes, hiRes16Mp ? "16 MP" : "4 MP", !hiRes16Mp);
         setSetting(qValDr, dr400 ? "DR400" : "DR100", !dr400);
         setSetting(qValSharp, SHARP_LABELS[sharpMode], sharpMode != 0);
         int ts = TIMER_SECS[timerIdx];
-        setSetting(qValTimer, ts == 0 ? "Off" : ts + " s", ts > 0);
         setSetting(qValSlit, slitVertical ? "Vertical" : "Horizontal", slitVertical);
         setSetting(qValSound, shutterSound ? "On" : "Off", shutterSound);
         setSetting(qValDefCam, stockCamDisabled ? "Active" : "Set default", stockCamDisabled);
@@ -2563,6 +2606,8 @@ public class MainActivity extends Activity {
     }
 
     private ExposurePlanner.Plan currentPlan(){
+        ExposurePlanner.Plan held=armedPlan;
+        if(held!=null)return held;
         if(!stillControls() || xenonMode!=0)return null;
         return ExposurePlanner.plan(reading(),TV_INDICES[tvIdx],TV_ISPD_DENOM[tvIdx],isoNumber(isoIdx),
                 ExposurePlanner.floor(minTvIdx,equivalentMm[currentZoomLevel]),MAX_ISO_VALS[maxAutoIsoIdx]);
@@ -2865,6 +2910,8 @@ public class MainActivity extends Activity {
                         if (!wantsCamera()) return;
                     }
                     if (request>0) Log.i("ECamLaunch","openMs="+(android.os.SystemClock.uptimeMillis()-request));
+                    // Once per boot, and only if a fast drive was chosen.
+                    fastReady=driveMode!=DrivePolicy.QUALITY && IspLine.request();
                     final SecCameraBridge c = new SecCameraBridge();
                     Throwable openErr = null;
                     for (int attempt = 0; attempt < 6; attempt++) {
@@ -2890,7 +2937,7 @@ public class MainActivity extends Activity {
                     c.setTelemetryListener(new SecCameraBridge.TelemetryListener() {
                         @Override public void onTelemetry(String shutterStr, float fNum, int iso, float lv, int p1, int p2) {
                             if (cam!=c)return;
-                            if (busy.get())return;
+                            if (busy.get() || armedPlan!=null)return; // The meter would report our own lock.
                             long now=android.os.SystemClock.elapsedRealtime();
                             if(now<acceptMeterAt)return;
                             double sec=ExposurePlanner.seconds(shutterStr);
@@ -2905,6 +2952,7 @@ public class MainActivity extends Activity {
                         }
                     });
                     configureAndStartPreview(c);
+                    procExec.execute(ImageProcessor.PREPARE_SAVE);
                     if (transition!=null && reopening==transition && resumed) {
                         updateZoomDisplay(c.getCurrentZoomLevel());
                         Log.i("ECamReview","previewStartedMs="+transition.elapsed());
@@ -3073,6 +3121,10 @@ public class MainActivity extends Activity {
         try { cam.stopPreview(); } catch (Throwable ignored) {}
         cam.release();
         cam=null;
+        armedBurst=null;
+        armedPlan=null;
+        focusedAt=0;
+        focusTriedAt=0;
         focusLockedRecently=false;
         focusLockUntilMs=0;
     }
@@ -3286,6 +3338,8 @@ public class MainActivity extends Activity {
 
     private void selectAfMode(int idx) {
         afModeIdx = idx;
+        focusedAt = 0;
+        focusTriedAt = 0;
         savePrefs();
         refreshAllUi();
         showToast("Focus: " + AF_NAMES[idx]);
@@ -3364,6 +3418,7 @@ public class MainActivity extends Activity {
                     latch.await(2500, TimeUnit.MILLISECONDS);
                     boolean locked = okRef.get();
                     hudView.setAfState(locked ? HudOverlayView.AF_LOCKED : HudOverlayView.AF_FAILED);
+                    noteFocus(locked,currentZoomLevel);
                     if (locked) {
                         focusLockedRecently = true;
                         focusLockUntilMs = System.currentTimeMillis() + 4000L;
@@ -3415,6 +3470,7 @@ public class MainActivity extends Activity {
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null || busy.get()) return;
+                releaseArmed();
                 try {
                     cam.setZoomAction(act);
                     if ("zoom-stop".equals(act)) {
@@ -3609,8 +3665,145 @@ public class MainActivity extends Activity {
         return file;
     }
 
+    private boolean holdToShoot() {
+        return fastReady && driveMode==DrivePolicy.BURST && stillControls() && xenonMode==0 && TIMER_SECS[timerIdx]==0;
+    }
+
+    private void releaseShutter() {
+        shutterHeld=false;
+        final QuickBurst burst=activeBurst;
+        // The HAL command blocks briefly. Keep it off the UI thread.
+        if (burst!=null) new Thread("ECamBurstStop") {
+            public void run() { burst.requestStop(); }
+        }.start();
+    }
+
+    private void selectDrive(final int mode) {
+        driveMode=mode;
+        quickStalls=0;
+        savePrefs();
+        refreshAllUi();
+        if (mode==DrivePolicy.QUALITY) { showToast("Quality · lowest noise"); return; }
+        if (!IspLine.open()) showToast("Allow root to use fast shooting");
+        camExec.execute(new Runnable() {
+            public void run() {
+                fastReady=IspLine.request();
+                if (fastReady) {
+                    showToast(mode==DrivePolicy.QUICK ? "Quick · fast 16 MP in good light" : "Burst · hold the shutter");
+                    return;
+                }
+                uiHandler.post(new Runnable() {
+                    public void run() {
+                        if (driveMode==DrivePolicy.QUALITY) return;
+                        driveMode=DrivePolicy.QUALITY;
+                        savePrefs();
+                        refreshAllUi();
+                        showToast("Fast shooting needs root · using Quality");
+                    }
+                });
+            }
+        });
+    }
+
+    private boolean suitsQuick(ExposurePlanner.Plan p) {
+        return fastReady && p!=null && hiRes16Mp && xenonMode==0 && currentMode==MODE_PHOTO && quickStalls<2
+                && DrivePolicy.useBurst(driveMode,p.sec,p.hardwareIso(),p.push()>1f);
+    }
+
+    private void armQuick() {
+        if (busy.get() || videoRecorder.isRecording()) return;
+        final ExposurePlanner.Plan plan=planForShot();
+        if (!suitsQuick(plan)) return;
+        camExec.execute(new Runnable() {
+            public void run() {
+                if (cam==null || armedBurst!=null || !halfHeld || busy.get()) return;
+                try { armFor(plan); }
+                catch (Throwable t) { Log.w(TAG,"Half-press lock",t); releaseArmed(); }
+            }
+        });
+    }
+
+    // Camera worker only, like the two methods below.
+    private QuickBurst armFor(ExposurePlanner.Plan plan) throws Exception {
+        QuickBurst burst=new QuickBurst(cam,quickDir(),glView);
+        armedBurst=burst;
+        applyFujiIspRegisters(cam,false);
+        burst.arm(plan.hal,plan.denom,String.valueOf(Math.min(3200,plan.iso)),plan.boost());
+        armedFrames=glView.framesSeen();
+        armedAt=android.os.SystemClock.elapsedRealtime();
+        armedPlan=plan;
+        return burst;
+    }
+
+    private void releaseArmed() {
+        QuickBurst burst=armedBurst;
+        armedBurst=null;
+        armedPlan=null;
+        if (burst==null || cam==null) return;
+        burst.disarm();
+        try {
+            Object p=cam.getParameters();
+            applyExposureParamsToObj(cam,p,true);
+            cam.setParameters(p);
+        } catch (Throwable t) { Log.w(TAG,"Release lock",t); }
+        invalidateMeter();
+    }
+
+    private void releaseHalfPress() {
+        halfHeld=false;
+        // Runs after a capture that the same press started. That capture takes the lock with it.
+        camExec.execute(new Runnable() { public void run() { releaseArmed(); } });
+    }
+
+    /** The current plan, or the one from a moment ago while the meter restarts after a shot. */
+    private ExposurePlanner.Plan planForShot() {
+        String key=tvIdx+":"+isoIdx+":"+minTvIdx+":"+maxAutoIsoIdx+":"+currentEv+":"+currentZoomLevel;
+        long now=android.os.SystemClock.elapsedRealtime();
+        ExposurePlanner.Plan p=currentPlan();
+        if (p!=null) { lastPlan=p; lastPlanKey=key; lastPlanAt=now; return p; }
+        return stillControls() && xenonMode==0 && lastPlan!=null && key.equals(lastPlanKey) && now-lastPlanAt<4000 ? lastPlan : null;
+    }
+
+    private void focusForShot() throws Exception {
+        long now=android.os.SystemClock.elapsedRealtime();
+        // This press already tried to focus. Shoot rather than hunt again.
+        if (halfHeld && now-focusTriedAt<8000) return;
+        if (afModeIdx!=1 || focusLockedRecently || DrivePolicy.focusStillGood(now,focusedAt,focusedZoom,
+                currentZoomLevel,gyroTrigger.lastMotion(),gyroTrigger.sensing(now))) return;
+        hudView.setAfState(HudOverlayView.AF_FOCUSING, 0.5f, 0.5f);
+        final CountDownLatch done=new CountDownLatch(1);
+        final int zoom=currentZoomLevel;
+        cam.autoFocus(new SecCameraBridge.AfListener() {
+            @Override public void onAutoFocus(boolean ok) {
+                hudView.setAfState(ok ? HudOverlayView.AF_LOCKED : HudOverlayView.AF_FAILED);
+                noteFocus(ok,zoom);
+                done.countDown();
+            }
+        });
+        done.await(1500, TimeUnit.MILLISECONDS);
+    }
+
+    private void noteFocus(boolean ok,int zoom) {
+        focusedZoom=zoom;
+        focusTriedAt=android.os.SystemClock.elapsedRealtime();
+        focusedAt=ok ? focusTriedAt : 0;
+    }
+
+    private void finishCapture() {
+        capturing=false;
+        busy.set(false);
+        if (!pendingShot) return;
+        pendingShot=false;
+        uiHandler.post(new Runnable() { public void run() { dispatchShoot(); } });
+    }
+
     private void capturePhoto() {
-        if (!busy.compareAndSet(false, true)) return;
+        if (!busy.compareAndSet(false, true)) {
+            if (capturing && !holdToShoot()) pendingShot=true;
+            return;
+        }
+        capturing=true;
+        pendingShot=false;
         final long pressed=android.os.SystemClock.elapsedRealtime();
         final boolean use16Mp = hiRes16Mp;
         final boolean useSteady = (steadyMode == 1) || (steadyMode == 0 && currentZoomLevel >= 7);
@@ -3623,10 +3816,13 @@ public class MainActivity extends Activity {
         final int lockedTvIdx = tvIdx;
         final int lockedIsoIdx = isoIdx;
         final int lockedZoom=currentZoomLevel;
-        final ExposurePlanner.Plan lockedPlan=currentPlan();
+        final ExposurePlanner.Plan lockedPlan=planForShot();
         if(use16Mp && xMode==0 && lockedPlan==null){
-            busy.set(false); showToast("Waiting for a fresh meter reading"); return;
+            finishCapture(); showToast("Waiting for a fresh meter reading"); return;
         }
+        final boolean quick=use16Mp && suitsQuick(lockedPlan);
+        final boolean hold=quick && driveMode==DrivePolicy.BURST;
+        if (driveMode==DrivePolicy.BURST && use16Mp && lockedPlan!=null && !quick) showToast("Too dark for burst · single shot");
         final int shot=++shotId;
         awaitingPreview=true;
         thumbView.invalidate();
@@ -3634,7 +3830,8 @@ public class MainActivity extends Activity {
         final int lockedIspdIso = ISO_ISPD_BOOST[lockedIsoIdx];
         final float lockedNightGain = ISO_NIGHT_GAIN[lockedIsoIdx];
         final int lockedExifIso = ISO_EXIF_OVERRIDE[lockedIsoIdx];
-        final boolean prepareEarly=use16Mp && xMode==0 && FilmLooks.needsCpuPass(look,grain,tone,lockedNightGain);
+        // Quick shots allocate nothing here. A GC pause could upset the burst timing.
+        final boolean prepareEarly=use16Mp && !quick && xMode==0 && FilmLooks.needsCpuPass(look,grain,tone,lockedNightGain);
         if (prepareEarly) {
             try { procExec.execute(ImageProcessor.PREPARE_SAVE); }
             catch (RuntimeException ignored) { /* Save path can initialize lazily. */ }
@@ -3642,7 +3839,7 @@ public class MainActivity extends Activity {
 
         camExec.execute(new Runnable() {
             @Override public void run() {
-                if (cam == null) { busy.set(false); failedShot(shot,null); return; }
+                if (cam == null) { finishCapture(); failedShot(shot,null); return; }
                 boolean holderNotSubmitted=true;
                 try {
                     final long entered=android.os.SystemClock.elapsedRealtime();
@@ -3655,23 +3852,19 @@ public class MainActivity extends Activity {
                             return;
                         }
                     }
+                    if (quick) {
+                        shootQuick(shot,pressed,lockedPlan,hold,useSteady ? steadyBudget : 0,look,grain,tone,tint);
+                        holderNotSubmitted=false;
+                        return;
+                    }
+                    releaseArmed();
                     GyroSteadyTrigger.Result steadyRes = null;
                     if (useSteady && gyroTrigger.isAvailable()) {
                         steadyRes = gyroTrigger.waitForSteadyValley(0.85f, steadyBudget);
                     }
 
                     final long focusStart=android.os.SystemClock.elapsedRealtime();
-                    if (afModeIdx == 1 && !focusLockedRecently) {
-                        hudView.setAfState(HudOverlayView.AF_FOCUSING, 0.5f, 0.5f);
-                        final CountDownLatch afL = new CountDownLatch(1);
-                        cam.autoFocus(new SecCameraBridge.AfListener() {
-                            @Override public void onAutoFocus(boolean ok) {
-                                hudView.setAfState(ok ? HudOverlayView.AF_LOCKED : HudOverlayView.AF_FAILED);
-                                afL.countDown();
-                            }
-                        });
-                        afL.await(1500, TimeUnit.MILLISECONDS);
-                    }
+                    focusForShot();
 
                     try { cam.setPreviewCallbackWithBuffer(null); } catch (Throwable ignored) {}
 
@@ -3688,7 +3881,7 @@ public class MainActivity extends Activity {
                             ExposurePlanner.Plan p=lockedPlan;
                             manualOverrideUsed=true;
                             cam.lockExactManualExposure(p.hal,p.denom,String.valueOf(Math.min(3200,p.iso)),p.boost());
-                            Thread.sleep(75L);
+                            // The still pipeline reads these registers at capture. No settling needed.
                             effNightGain=p.push();
                             effExifIso=p.exif();
                             Log.i("ECamMeter","shot="+p.timeText()+" iso="+p.iso+" step="+currentZoomLevel
@@ -3890,12 +4083,246 @@ public class MainActivity extends Activity {
                     if (holderNotSubmitted) failedShot(shot,null);
                     try { if (cam != null) { attachPreviewBuffers(cam); cam.startPreview(); } } catch (Throwable ignored) {}
                 } finally {
-                    busy.set(false);
+                    finishCapture();
                 }
             }
         });
     }
 
+    // --- Fast 16 MP frames from the ISP's burst pipeline ---
+
+    // Camera worker only. The HAL writes complete JPEGs into a hidden folder, so every
+    // frame is on storage before its film look is developed.
+    private void shootQuick(final int shot,final long pressed,final ExposurePlanner.Plan plan,final boolean hold,
+            long steadyBudget,final int look,final int grain,final int tone,final int tint) throws Exception {
+        final java.util.TreeMap<Integer,File> frames=new java.util.TreeMap<Integer,File>();
+        // Take over the half-press lock if it holds this exposure.
+        final boolean ready=armedBurst!=null && armedPlan==plan;
+        if (!ready) { releaseArmed(); armFor(plan); }
+        final QuickBurst burst=armedBurst;
+        final int first=armedFrames;
+        final long armed=armedAt;
+        final File base=nextPhotoFile(look,grain,tone,plan.push());
+        final AtomicBoolean thumbReady=new AtomicBoolean();
+        final FirstFrame verdict=new FirstFrame();
+        armedBurst=null;
+        int taken=0;
+        final int[] time={0,0};
+        try {
+            try { cam.setPreviewCallbackWithBuffer(null); } catch (Throwable ignored) {}
+            // Focus while the exposure settles. The burst uses the viewfinder's exposure.
+            focusForShot();
+            long focused=android.os.SystemClock.elapsedRealtime();
+            while (!DrivePolicy.settled(glView.framesSeen()-first,
+                    android.os.SystemClock.elapsedRealtime()-armed)) Thread.sleep(4);
+            if (steadyBudget>0 && gyroTrigger.isAvailable()) gyroTrigger.waitForSteadyValley(0.85f,steadyBudget);
+            long fire=android.os.SystemClock.elapsedRealtime();
+            hudView.triggerShutterFlash();
+            if (hold) {
+                activeBurst=burst;
+                if (!shutterHeld) burst.requestStop();
+            }
+            taken=burst.shoot(hold ? DrivePolicy.BURST_FRAMES : DrivePolicy.QUICK_FRAMES,new QuickBurst.Listener() {
+                public void onFrame(File f,int index) {
+                    if (DrivePolicy.keepFrame(index)) synchronized (frames) { frames.put(index,f); }
+                    else f.delete();
+                    if (index==1) showQuickThumb(f,base,shot,pressed,thumbReady,verdict,plan.push(),look,grain,tone,tint);
+                    if (index==1 || index==3) {
+                        verdict.measure(index,f);
+                        Log.i("ECamReview","quick frame "+index+" storedMs="+(android.os.SystemClock.elapsedRealtime()-pressed));
+                    }
+                }
+            });
+            activeBurst=null;
+            if (taken>0) { time[0]=cam.imageTimeNum(); time[1]=cam.imageTimeDen(); }
+            Log.i("ECamReview","quick half="+ready+" armMs="+(armed-pressed)+" focusedMs="+(focused-pressed)+" fireMs="+(fire-pressed)+" doneMs="+(android.os.SystemClock.elapsedRealtime()-pressed)+" frames="+taken);
+        } finally {
+            activeBurst=null;
+            armedPlan=null;
+            burst.disarm();
+        }
+        final java.util.TreeMap<Integer,File> got;
+        synchronized (frames) { got=new java.util.TreeMap<Integer,File>(frames); }
+        if (!got.containsKey(1) || !got.containsKey(3)) verdict.giveUp();
+        if (got.isEmpty()) { failedShot(shot,null); showToast("Shot missed · try again"); }
+        else {
+            final String path=base.getAbsolutePath();
+            uiHandler.post(new Runnable() { public void run() { if (shotId==shot) pendingSavePath=path; } });
+            procExec.execute(new Runnable() {
+                public void run() {
+                    java.util.ArrayList<File> kept=chooseFrames(got,verdict,hold);
+                    String stem=base.getName().substring(0,base.getName().length()-4);
+                    for (int i=0;i<kept.size();i++) {
+                        File out=i==0 ? base : new File(dcimDir,stem+String.format(Locale.US,"_%02d.jpg",i+1));
+                        developQuick(kept.get(i),out,i==0 ? shot : -1,i+1,kept.size(),plan,time[0],time[1],pressed,thumbReady,look,grain,tone,tint);
+                    }
+                }
+            });
+        }
+        if (burst.stalled()) {
+            // A driver timeout leaves preview unable to restart. Reopen, and give up on Quick after two of these.
+            quickStalls++;
+            Log.w(TAG,"Quick burst stalled, count="+quickStalls);
+            if (quickStalls>1) showToast("Using Quality for now");
+            releaseCameraOnWorker();
+            uiHandler.postDelayed(new Runnable() { public void run() { openCameraAsync(); } },300);
+            return;
+        }
+        Object pr=cam.getParameters();
+        applyExposureParamsToObj(cam,pr,true);
+        cam.setParameters(pr);
+        if (hudView.showsGuide(HudOverlayView.GUIDE_HIST)) attachPreviewBuffers(cam);
+        invalidateMeter();
+        cam.startPreview();
+        focusLockedRecently=false;
+        hudView.setAfState(HudOverlayView.AF_IDLE);
+        engageContinuousAfIfEnabled(cam);
+        Log.i("ECamReview","quick readyMs="+(android.os.SystemClock.elapsedRealtime()-pressed));
+    }
+
+    /** Compares the first burst frame with the third, away from the camera worker. See DrivePolicy.firstFrameGood. */
+    private static final class FirstFrame {
+        private final double[] level={-1,-1};
+        private final CountDownLatch measured=new CountDownLatch(2);
+        volatile File third;
+
+        void measure(final int index,final File f) {
+            if (index==3) third=f;
+            new Thread("ECamLevel") {
+                public void run() {
+                    try { level[index==1 ? 0 : 1]=ImageProcessor.brightness(ImageProcessor.readFile(f)); }
+                    catch (Throwable t) { Log.w(TAG,"frame level",t); }
+                    measured.countDown();
+                }
+            }.start();
+        }
+        /** A frame is missing, so there is nothing to compare. */
+        void giveUp() { measured.countDown(); measured.countDown(); }
+        boolean good() {
+            try { measured.await(4,TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+            return level[0]<0 || level[1]<0 || DrivePolicy.firstFrameGood(level[0],level[1]);
+        }
+        @Override public String toString() { return String.format(Locale.US,"first=%.1f settled=%.1f",level[0],level[1]); }
+    }
+
+    /** Quick keeps one photo. Burst keeps every frame except a first one with too much gain. */
+    private java.util.ArrayList<File> chooseFrames(java.util.TreeMap<Integer,File> got,FirstFrame verdict,boolean all) {
+        boolean good=verdict.good();
+        Log.i("ECamReview","quick keeps "+(good ? 1 : 3)+" "+verdict);
+        File only=all ? null : got.get(good && got.containsKey(1) || !got.containsKey(3) ? got.firstKey() : (Integer)3);
+        java.util.ArrayList<File> kept=new java.util.ArrayList<File>();
+        for (java.util.Map.Entry<Integer,File> e:got.entrySet()) {
+            if (all ? good || e.getKey()!=1 : e.getValue()==only) kept.add(e.getValue());
+            else e.getValue().delete();
+        }
+        return kept;
+    }
+
+    // The thumbnail does not wait for the develop queue, only for the choice of frame.
+    private void showQuickThumb(final File raw,final File out,final int shot,final long pressed,final AtomicBoolean done,
+            final FirstFrame verdict,final float gain,final int look,final int grain,final int tone,final int tint) {
+        new Thread("ECamThumb") {
+            public void run() {
+                try {
+                    long t=android.os.SystemClock.elapsedRealtime();
+                    Bitmap b=ImageProcessor.quickPreview(ImageProcessor.readFile(raw),look,grain,tone,gain,tint);
+                    if (!verdict.good()) {
+                        if (b!=null) b.recycle();
+                        b=ImageProcessor.quickPreview(ImageProcessor.readFile(verdict.third),look,grain,tone,gain,tint);
+                    }
+                    if (b==null) return;
+                    done.set(true);
+                    publishPreview(shot,out.getAbsolutePath(),b,pressed,t,false);
+                } catch (Throwable e) { Log.w(TAG,"quick thumbnail",e); }
+            }
+        }.start();
+    }
+
+    private File quickDir() {
+        File dir=new File(dcimDir,".quick");
+        if (dir.mkdirs()) try { new File(dir,".nomedia").createNewFile(); } catch (java.io.IOException ignored) {}
+        return dir;
+    }
+
+    private void developQuick(final File raw,final File out,final int shot,final int number,final int total,
+            final ExposurePlanner.Plan plan,final int timeNum,final int timeDen,final long pressed,final AtomicBoolean thumbReady,
+            final int look,final int grain,final int tone,final int tint) {
+        final String path=out.getAbsolutePath();
+        final long received=android.os.SystemClock.elapsedRealtime();
+        if (shot>=0) uiHandler.post(new Runnable() {
+            public void run() { if (shotId==shot) pendingSavePath=path; }
+        });
+        procExec.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    byte[] jpeg=ImageProcessor.readFile(raw);
+                    String shown=plan.timeText();
+                    JpegMetadata exif=JpegMetadata.read(jpeg);
+                    if (exif!=null && exif.useSensorTime(timeNum,timeDen,plan.sec)
+                            && Math.abs(timeNum/(timeDen*plan.sec)-1)>.04 && timeNum*2<=timeDen)
+                        shown="1/"+Math.round((double)timeDen/timeNum);
+                    ImageProcessor.Preview corner=shot<0 || thumbReady.get() ? null : new ImageProcessor.Preview() {
+                        @Override public void ready(Bitmap b) { publishPreview(shot,path,b,pressed,received,false); }
+                    };
+                    int iso=plan.exif()>0 ? plan.exif() : plan.iso>3200 ? plan.iso : 0;
+                    if (!ImageProcessor.processJpegBytesFast(MainActivity.this,jpeg,out,look,grain,tone,plan.push(),iso,
+                            null,true,true,corner,true,tint,new Runnable() {
+                                public void run() {
+                                    uiHandler.post(new Runnable() {
+                                        public void run() {
+                                            if (shot>=0 && shotId==shot && review!=null && reopening==null) review.onJpegPublished(path);
+                                        }
+                                    });
+                                }
+                            })) ImageProcessor.saveJpeg(MainActivity.this,out,jpeg);
+                    raw.delete();
+                    Log.i("ECamReview","quick saved "+number+"/"+total+" ms="+(android.os.SystemClock.elapsedRealtime()-pressed));
+                    String tag="16MP "+shown+" ISO"+plan.isoText()+" "+FilmLooks.LOOK_NAMES[look]+(total>1 ? " · "+number+"/"+total : "");
+                    if (shot<0) { onPhotoSaved(out,tag); return; }
+                    ensureMonotonicNewest(out);
+                    lastSavedPath=path;
+                    uiHandler.post(new Runnable() {
+                        public void run() {
+                            if (shotId==shot) {
+                                pendingSavePath=null;
+                                if (awaitingPreview) {
+                                    awaitingPreview=false;
+                                    thumbView.invalidate();
+                                    loadLatestThumbnailAsync();
+                                    openRequestedReview();
+                                }
+                            }
+                            if (pendingSaveListener!=null) pendingSaveListener.run();
+                        }
+                    });
+                    showToast(tag);
+                } catch (Throwable t) {
+                    // The undeveloped frame stays in the hidden folder and is recovered at the next start.
+                    Log.e(TAG,"develop quick frame",t);
+                    if (shot>=0) failedShot(shot,path); else showToast("Could not develop a burst frame");
+                }
+            }
+        });
+    }
+
+    /** Frames left undeveloped by a crash or an empty battery go into the album as shot. */
+    private void recoverQuickFrames() {
+        procExec.execute(new Runnable() {
+            public void run() {
+                File[] left=new File(dcimDir,".quick").listFiles();
+                if (left==null) return;
+                int saved=0;
+                for (File f:left) {
+                    int index=DrivePolicy.frameIndex(f.getName());
+                    if (index==0) continue;
+                    File out=new File(dcimDir,"IMG_"+f.getName().substring(0,f.getName().length()-4)+".jpg");
+                    if (!DrivePolicy.keepFrame(index) || !ImageProcessor.completeJpeg(f)) f.delete();
+                    else if (!out.exists() && f.renameTo(out)) { ImageProcessor.scanFile(MainActivity.this,out); saved++; }
+                }
+                if (saved>0) { showToast("Recovered "+saved+" photo"+(saved>1?"s":"")); loadLatestThumbnailAsync(); }
+            }
+        });
+    }
     // --- RAPID, 2X Double Exposure, Ultra-Fine 60fps Slit-Scan ---
 
     private byte[] grabLiveNv21Copy() {
@@ -4545,14 +4972,17 @@ public class MainActivity extends Activity {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (qOverlay.getVisibility() == View.VISIBLE) toggleQMenu(false);
                 if (activeTray != TRAY_NONE) closeTray();
+                halfHeld=true;
+                armQuick();
                 triggerTouchFocus(0.5f, 0.5f);
-            }
+            } else if (action == KeyEvent.ACTION_UP) releaseHalfPress();
             return true;
         }
         if (code == KeyEvent.KEYCODE_CAMERA) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                shutterHeld=true;
                 onShutterPressed();
-            }
+            } else if (action == KeyEvent.ACTION_UP) releaseShutter();
             return true;
         }
         if (code == KeyEvent.KEYCODE_ZOOM_IN || code == KeyEvent.KEYCODE_VOLUME_UP) {

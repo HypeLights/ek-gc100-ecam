@@ -38,6 +38,8 @@ public class LabActivity extends Activity {
     private ScrollView scrollView;
     private StringBuilder report = new StringBuilder();
     private volatile boolean started = false;
+    private SurfaceTexture preview;
+    static final FrameClock CLOCK = new FrameClock();
     private File ispdDir, cmdFile, statFile, resFile;
 
     @Override
@@ -64,10 +66,14 @@ public class LabActivity extends Activity {
                 GLES20.glGenTextures(1, tex, 0);
                 GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, tex[0]);
                 final SurfaceTexture st = new SurfaceTexture(tex[0]);
+                preview = st;
                 new Thread(new Runnable() {
                     @Override public void run() {
                         String test = getIntent().getStringExtra("test");
-                        if ("fastsun".equals(test)) {
+                        if ("burst".equals(test) || "single".equals(test) || "stages".equals(test) || "mixed".equals(test) || "ladder".equals(test)) {
+                            SpeedLab.run(test,st,getIntent().getExtras());
+                            finish();
+                        } else if ("fastsun".equals(test)) {
                             runFastSunTest(st);
                         } else if ("highiso".equals(test)) {
                             runHighIsoTest(st);
@@ -79,14 +85,21 @@ public class LabActivity extends Activity {
                             runMinTvExactTest(st);
                         } else if ("v85".equals(test) || "v86".equals(test)) {
                             runSpeedProof(st,"v86".equals(test));
-                        } else {
+                        } else if ("verify".equals(test)) {
                             runVerify16Mp(st);
+                        } else {
+                            // Never guess. An older build once took an unknown name as "run the default shots".
+                            android.util.Log.e("ECamSpeed","FAIL unknown test "+test);
+                            android.util.Log.i("ECamSpeed","DONE");
+                            finish();
                         }
                     }
                 }).start();
             }
             @Override public void onSurfaceChanged(GL10 gl, int w, int h) {}
-            @Override public void onDrawFrame(GL10 gl) {}
+            @Override public void onDrawFrame(GL10 gl) {
+                try { if (preview != null) { preview.updateTexImage(); CLOCK.add(preview.getTimestamp()); } } catch (RuntimeException ignored) {}
+            }
         });
         root.addView(glv, new FrameLayout.LayoutParams(-1, -1));
 
@@ -136,9 +149,8 @@ public class LabActivity extends Activity {
 
     private byte[] snapRolling16Mp(SecCameraBridge cam, boolean forceRolling) throws Exception {
         long t0 = System.currentTimeMillis();
-        if (forceRolling) {
-            ispd(cam, "W 0E 33 00");
-        }
+        // false is only for the 4 MP path. Every 16 MP shot needs the confirmed electronic shutter.
+        if (forceRolling && !cam.enableRollingShutterForNextShot()) throw new IllegalStateException("Rolling shutter unavailable");
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<byte[]> ref = new AtomicReference<byte[]>();
         cam.takePicture(new SecCameraBridge.JpegListener() {
@@ -1092,20 +1104,8 @@ public class LabActivity extends Activity {
                         snapRolling16Mp(cam, true), "verify_16mp_" + ssLbl[i] + ".jpg");
             }
 
-            // 3. Compare Mechanical (NO W 0E 33 00) at 1/250 ISO 400!
-            log("\n[3. CONTROL: MECHANICAL (0E:33=01) AT 1/250 ISO 400]");
-            Object pmc = cam.getParameters();
-            cam.setParam(pmc, "mode", "m");
-            cam.setParam(pmc, "aperture", "f2.8");
-            cam.setParam(pmc, "iso", "400");
-            cam.setParam(pmc, "shutter-speed", 37); // 1/250s
-            cam.setParameters(pmc);
-            Thread.sleep(200);
-            analyzeAndSave("MECH_16MP_1_250_ISO400",
-                    snapRolling16Mp(cam, false), "verify_mech_1_250.jpg");
-
-            // 4. Test 16MP ROLLING SHUTTER + raw-save=1!
-            log("\n[4. 16MP ROLLING SHUTTER + raw-save=1]");
+            // 3. Test 16MP ROLLING SHUTTER + raw-save=1!
+            log("\n[3. 16MP ROLLING SHUTTER + raw-save=1]");
             Object pr = cam.getParameters();
             cam.setParam(pr, "mode", "a");
             cam.setParam(pr, "aperture", "f2.8");

@@ -16,7 +16,7 @@ import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /** GL preview grades the incoming OES frame with a LUT built from the still recipe. */
-public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Renderer,
+public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder, GLSurfaceView.Renderer,
         SurfaceTexture.OnFrameAvailableListener {
 
     private static final String TAG = "GC100GL";
@@ -520,10 +520,18 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         }
     }
 
+    private volatile int framesSeen;
+    /** Sensor frames delivered, whether or not they were drawn. */
+    int framesSeen() { return framesSeen; }
+    @Override public int frames() { return framesSeen; }
+    private final FrameClock clock=new FrameClock();
+    @Override public FrameClock clock() { return clock; }
+
     @Override
     public void onFrameAvailable(SurfaceTexture st) {
         if (st!=surfaceTexture) return;
         frameAvailable = true;
+        framesSeen++;
         long now=android.os.SystemClock.elapsedRealtime();
         GyroSteadyTrigger sensor=motion;
         long remaining=interval-(now-lastDrawRequest);
@@ -544,6 +552,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
             frameAvailable = false;
             try {
                 surfaceTexture.updateTexImage();
+                clock.add(surfaceTexture.getTimestamp());
                 surfaceTexture.getTransformMatrix(texMatrix);
                 updated=true;
             } catch (Throwable ignored) {}

@@ -325,6 +325,40 @@ public class SecCameraBridge {
         secCamClass.getMethod("SetMultipleMainJpegCnt", int.class).invoke(cam, count);
     }
 
+    // --- 16 MP burst (Samsung shooting mode 24, HAL commands 1571/1572) ---
+
+    static final int SHOOTING_BURST=24;
+
+    interface BurstListener { void onBurst(String event,Object[] args); }
+
+    void setShootingMode(int mode) throws Exception {
+        secCamClass.getMethod("setShootingMode",int.class).invoke(cam,mode);
+    }
+
+    void setBurstListener(final BurstListener listener) throws Exception {
+        Class<?> type=Class.forName("com.sec.android.seccamera.SecCamera$OnBurstShotEventListener");
+        Object proxy=listener==null ? null : Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},
+                new InvocationHandler() {
+                    @Override public Object invoke(Object p,Method m,Object[] args) {
+                        if (m.getName().startsWith("on")) listener.onBurst(m.getName(),args);
+                        return null;
+                    }
+                });
+        secCamClass.getMethod("setOnBurstShotEventListener",type).invoke(cam,proxy);
+    }
+
+    void startBurst(int count) throws Exception {
+        secCamClass.getMethod("startBurstShot",boolean.class,int.class,int.class).invoke(cam,true,0,count);
+    }
+
+    void captureBurst() throws Exception { secCamClass.getMethod("captureBurstShot").invoke(cam); }
+
+    void stopBurst() throws Exception {
+        secCamClass.getMethod("startBurstShot",boolean.class,int.class,int.class).invoke(cam,false,0,0);
+    }
+
+    void endBurst() throws Exception { secCamClass.getMethod("terminateBurstShot").invoke(cam); }
+
     public void takePicture(final JpegListener jpegListener) throws Exception {
         takePicture(null,jpegListener);
     }
@@ -387,6 +421,7 @@ public class SecCameraBridge {
 
     // Samsung m9mo_get_exif reads these words from the lens controller.
     int equivalentMm(){return readValue(0x0a,0x13,2);}
+    int interruptFactor(){return readValue(0,0x1c,2);}
     int imageTimeNum(){return readValue(7,0,4);}
     int imageTimeDen(){return readValue(7,4,4);}
 
@@ -404,7 +439,7 @@ public class SecCameraBridge {
             fos.write(cmd);
             fos.close();
             mSendISPD.invoke(cam, 9000, 0, 0);
-            if (!ispdResFile.exists()) return -1;
+            if (ispdResFile.length()<length) return -1;
             FileInputStream fis = new FileInputStream(ispdResFile);
             try {
                 int value=0;
@@ -425,7 +460,11 @@ public class SecCameraBridge {
      * Must be pulsed right before each 16MP takePicture() (~4ms) because M-9MO resets 0x0E:0x33 back to 0x01.
      */
     public boolean enableRollingShutterForNextShot() {
-        return writeIspReg(0x0E, 0x33, 0x00);
+        // A write reports success even if the camera service could not read the command, and
+        // the shot would then fire the broken leaf shutter. Confirm it from the ISP.
+        for (int attempt=0;attempt<3;attempt++)
+            if (writeIspReg(0x0E, 0x33, 0x00) && readIspReg(0x0E, 0x33)==0) return true;
+        return false;
     }
 
     /**
