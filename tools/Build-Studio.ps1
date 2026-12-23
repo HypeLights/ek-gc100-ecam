@@ -34,7 +34,7 @@ try {
     $env:ECAM_KEYSTORE=$ks
     & "$root\tools\Check-ECam.ps1"
     & "$root\build.ps1" -Studio
-    $apk="$root\dist\ECam-Studio-v12.2.apk"
+    $apk="$root\dist\ECam-Studio-v12.3.apk"
     $entries=& "$bin\jar.exe" tf $apk
     $required=@('lib/armeabi-v7a/libecam.so','res/raw/grade.bc','classes.dex',
         'assets/fonts/AtkinsonHyperlegible-Regular.ttf','assets/fonts/AtkinsonHyperlegible-Bold.ttf','assets/fonts/OFL.txt')

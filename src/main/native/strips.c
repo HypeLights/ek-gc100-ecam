@@ -433,8 +433,35 @@ API(isp)(JNIEnv *e,jclass cls,jint which) {
     return (jint)sent;
 }
 
+// A read request for one register, without collecting the answer. It writes nothing. The burst
+// start always leaves 0B:00 at 1, so the next answer collected from the processor is 1.
+// Waits here for the hold below to begin and then for waitMicros more, because Java can pause
+// its own threads for 25 ms to collect garbage.
+static volatile int holding, waiting;
+API(ispAsk)(JNIEnv *e,jclass cls,jint waitMicros) {
+    struct { long sec,nsec; } pause={0,waitMicros*1000L};
+    if (waitMicros<0 || waitMicros>200000) return -1;
+    static const unsigned char ask[5]={5,1,0x0b,0x00,1};
+    struct { unsigned short addr,flags,len; const unsigned char *data; } msg={0x1f,0,5,ask};
+    struct { void *list; unsigned count; } job={&msg,1};
+    static const char bus[]="/dev/i2c-0";
+    long fd=call3(5,(long)bus,2,0);
+    if (fd<0) return (jint)fd;
+    struct { long sec,nsec; } tick={0,200000};
+    waiting=1;
+    for (int i=0;i<2000 && !holding;i++) call3(162,(long)&tick,0,0); // nanosleep
+    int held=holding;
+    waiting=0;
+    if (!held) { call3(6,fd,0,0); return -2; }
+    call3(162,(long)&pause,0,0);
+    long sent=call3(54,fd,0x0707,(long)&job);
+    call3(6,fd,0,0);
+    return (jint)sent;
+}
+
 // Keeps the bus busy with one read of the system mode register, so a command from the camera
 // driver waits until this ends. Clocks out extra bytes and writes nothing to the processor.
+API(ispState)(JNIEnv *e,jclass cls) { return holding | waiting<<1; }
 API(ispHold)(JNIEnv *e,jclass cls,jint bytes) {
     static unsigned char ask[5]={5,1,0x00,0x0b,1}, sink[4096];
     struct { unsigned short addr,flags,len; unsigned char *data; } msg[2]={{0x1f,0,5,ask},{0x1f,1,0,sink}};
@@ -444,7 +471,9 @@ API(ispHold)(JNIEnv *e,jclass cls,jint bytes) {
     msg[1].len=(unsigned short)bytes;
     long fd=call3(5,(long)bus,2,0);
     if (fd<0) return (jint)fd;
+    holding=1;
     long sent=call3(54,fd,0x0707,(long)&job);
+    holding=0;
     call3(6,fd,0,0);
     return (jint)sent;
 }

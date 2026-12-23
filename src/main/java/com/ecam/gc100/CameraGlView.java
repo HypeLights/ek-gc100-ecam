@@ -527,12 +527,28 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
     private final FrameClock clock=new FrameClock();
     @Override public FrameClock clock() { return clock; }
 
+    private volatile long pressedAt;
+    private long lastFrameAt;
+    private volatile Runnable whenLive;
+    /** Call just before restarting preview. Logs how long the view was frozen, then runs the callback. */
+    void expectLive(long pressed,Runnable live) { whenLive=live; pressedAt=pressed; }
+
     @Override
     public void onFrameAvailable(SurfaceTexture st) {
         if (st!=surfaceTexture) return;
         frameAvailable = true;
         framesSeen++;
         long now=android.os.SystemClock.elapsedRealtime();
+        if (lastFrameAt!=0 && now-lastFrameAt>150) Log.i("ECamReview","view gap ms="+(now-lastFrameAt));
+        lastFrameAt=now;
+        long pressed=pressedAt;
+        if (pressed!=0) {
+            pressedAt=0;
+            Log.i("ECamReview","liveMs="+(now-pressed));
+            Runnable live=whenLive;
+            whenLive=null;
+            if (live!=null) live.run();
+        }
         GyroSteadyTrigger sensor=motion;
         long remaining=interval-(now-lastDrawRequest);
         if (remaining>1 && sensor!=null && sensor.stillForPreview(now) && nextFrame.get()==null) {

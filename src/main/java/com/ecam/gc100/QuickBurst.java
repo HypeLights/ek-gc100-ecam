@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *   2. After that preview arrives. Sent during the transfer it would abort the burst.
  *
  * If something else ended the first wait early, the dropped request is repeated.
- * disarm() leaves no interrupt behind, so the next burst or normal photo waits correctly.
+ * startPreview() leaves no interrupt behind, so the next burst or normal photo waits correctly.
  */
 final class QuickBurst {
     interface Listener {
@@ -50,20 +50,21 @@ final class QuickBurst {
     private static final long LOCK_NS=50000000;    // A new exposure can change the frame cycle until it applies.
     private static final int ENOUGH_FRAMES=3, FRAMES_LIMIT_MS=200;
     private static final int START_PERCENT=20;     // In the app 10 to 20 works best. Its timestamps run about 3 ms late.
+    private static final int JPEG_LIMIT_10_MB=0x00A00000; // 0B:0F to 12 when the camera opens.
     private static final int AWAKE_THREADS=2;
     private static final long AWAKE_LIMIT_NS=1000000000L;
     private static final int LAST_BEFORE_STOP=2;   // The third frame is already exposed when the second is written.
     private static final int INT_LOW=0x48, INT_LOW_OIS=0x58; // Driver default, plus stabilizer-ready.
-    private static final int INT_HIGH=0xD9, INT_HIGH_NO_MODE=0xD8;
-    private static final int SETUP_MODE=1;
-    private static final int MODE_CHANGE_MS=100; // The masked interrupt came 26 to 62 ms after the switch, at any speed.
+    // 1350 bytes hold the bus for 42 ms. The driver's request arrives after 11 ms, or up to 25 ms
+    // later if Java collects garbage just then.
+    private static final int RESUME_HOLD_BYTES=1350, RESUME_ASK_US=34000, RESUME_LIMIT_MS=130;
 
     private final SecCameraBridge cam;
     private final File folder;
     private final Viewfinder finder;
     private boolean armed, fired;
     private final AtomicInteger written=new AtomicInteger();
-    private int denom;
+    private boolean timed;
     private long clockFrom;
     int startPercent=START_PERCENT;
     int releaseMs=RELEASE_MS, againMs=AGAIN_MS; // Only the lab changes these.
@@ -72,12 +73,13 @@ final class QuickBurst {
 
     QuickBurst(SecCameraBridge cam,File folder,Viewfinder finder) { this.cam=cam; this.folder=folder; this.finder=finder; }
 
-    /** Selects the pipeline and locks exposure. Wait DrivePolicy.SETTLE_FRAMES before shooting. */
-    void arm(int hal,int denom,String halIso,int isoOverride) throws Exception {
-        // The planner gives a denominator only when it overrides the shutter table.
-        this.denom=denom>0 ? denom : DrivePolicy.denominator(SecCameraBridge.SHUTTER_TABLE[hal]);
+    /** Selects the pipeline and locks exposure. Wait for DrivePolicy.settled if the exposure must be exact. */
+    void arm(int hal,int denom,String halIso,int isoOverride,boolean timed) throws Exception {
         if (!IspLine.open()) throw new IllegalStateException("ISP line closed");
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IllegalStateException("Burst folder");
+        // The planner gives a denominator only when it overrides the shutter table.
+        int speed=denom>0 ? denom : DrivePolicy.denominator(SecCameraBridge.SHUTTER_TABLE[hal]);
+        this.timed=timed && speed>=SLOWEST_TIMED && speed<=FASTEST_TIMED;
         armed=true;
         cam.setShootingMode(SecCameraBridge.SHOOTING_BURST);
         Object p=cam.getParameters();
@@ -119,7 +121,7 @@ final class QuickBurst {
         fired=true;
         cam.startBurst(count);
         long startsAt=0;
-        if (startPercent>=0 && denom>=SLOWEST_TIMED && denom<=FASTEST_TIMED) {
+        if (startPercent>=0 && timed) {
             FrameClock clock=finder.clock();
             long limit=SystemClock.elapsedRealtime()+FRAMES_LIMIT_MS;
             while (clock.since(clockFrom)<ENOUGH_FRAMES && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(2);
@@ -162,14 +164,15 @@ final class QuickBurst {
         boolean ok=stopped.await(3000+count*400L,TimeUnit.MILLISECONDS);
         running=false;
         // The writer normally finishes first. Give slow storage time to catch up.
-        long late=SystemClock.elapsedRealtime()+2500;
-        while (ok && written.get()<taken[0] && SystemClock.elapsedRealtime()<late) Thread.sleep(5);
+        long stoppedAt=SystemClock.elapsedRealtime();
+        long late=stoppedAt+2500;
+        while (ok && written.get()<Math.min(count,taken[0]) && SystemClock.elapsedRealtime()<late) Thread.sleep(5);
         // A stall ends with one announced frame and no files.
-        if (ok && taken[0]<2) ok=false;
+        if (ok && taken[0]<Math.min(2,count)) ok=false;
         // Frames can still arrive after a five-second driver timeout, but preview will not restart.
         stalled=!ok || releasedAt-fire>STALL_MS;
         Log.i(TAG,"burst ok="+ok+" frames="+taken[0]+"/"+count+" startMs="+(begun-fire)+" early="+early+" repeats="+repeats
-                +" previewMs="+(previewed-fire)+" totalMs="+(SystemClock.elapsedRealtime()-fire));
+                +" previewMs="+(previewed-fire)+" stoppedMs="+(stoppedAt-fire)+" totalMs="+(SystemClock.elapsedRealtime()-fire));
         return ok ? taken[0] : 0;
     }
 
@@ -232,12 +235,62 @@ final class QuickBurst {
         try { cam.stopBurst(); } catch (Throwable t) { Log.w(TAG,"stop",t); }
     }
 
+    /**
+     * These go through files that Samsung's library reads. Right after a photo they can wait a
+     * second for the storage, so the live view comes first.
+     */
+    private void restoreRegisters() {
+        cam.writeIspReg(0x00,0x11,INT_LOW);
+        cam.writeIspReg(0x04,0x18,0x02);
+    }
+
+    /**
+     * Brings the live view back after disarm(). The ISP already streams viewfinder frames when a
+     * burst ends, but the driver switches it to setup mode and back first, which takes 0.45 s and
+     * leaves a stray interrupt that hangs the next normal photo. It skips both if the mode it
+     * reads is already setup. So: hold the bus, let the driver's mode request queue behind it, and
+     * queue a request for a register that is 1, the setup mode's number, behind that. The driver
+     * collects that answer. Equal thread priorities keep the queue in order.
+     *
+     * @return false if the driver made the switch after all. The camera must then be reopened.
+     */
+    boolean startPreview() throws Exception {
+        if (!fired) { cam.startPreview(); return true; }
+        int irqs=IspLine.interrupts();
+        final int nice=android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY;
+        int before=android.os.Process.getThreadPriority(android.os.Process.myTid());
+        android.os.Process.setThreadPriority(nice); // The camera service inherits it for this call.
+        // Both threads do their timing in native code. Only the call below depends on Java.
+        new Thread("ECamAsk") { @Override public void run() {
+            android.os.Process.setThreadPriority(nice);
+            try { IspLine.ask(RESUME_ASK_US); } catch (Throwable t) { Log.w(TAG,"ask",t); }
+        } }.start();
+        long limit=SystemClock.elapsedRealtime()+300;
+        while (!IspLine.askWaiting() && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(1);
+        new Thread("ECamHold") { @Override public void run() {
+            android.os.Process.setThreadPriority(nice);
+            try { IspLine.hold(RESUME_HOLD_BYTES); } catch (Throwable t) { Log.w(TAG,"hold",t); }
+        } }.start();
+        while (!IspLine.holding() && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(1);
+        final long from=System.nanoTime();
+        try { cam.startPreview(); }
+        finally { android.os.Process.setThreadPriority(before); }
+        long ms=(System.nanoTime()-from)/1000000;
+        // Each mode switch raises an interrupt. Going straight back raises none.
+        boolean direct=irqs<0 ? ms<RESUME_LIMIT_MS : IspLine.interrupts()==irqs;
+        restoreRegisters();
+        // The driver leaves the JPEG size limit at 3 MB. Normal photos would lose a quarter of their data.
+        // It is one 32-bit value and changes only when all four bytes are written.
+        for (int i=0;i<4;i++) cam.writeIspReg(0x0B,0x0F+i,JPEG_LIMIT_10_MB>>(24-8*i)&0xFF);
+        Log.i(TAG,"view restart ms="+ms+" direct="+direct);
+        return direct;
+    }
+
     /** Restores the still pipeline. The caller resets exposure parameters and restarts preview. */
     void disarm() {
         if (!armed) return;
         armed=false;
-        cam.writeIspReg(0x00,0x11,INT_LOW);
-        cam.writeIspReg(0x04,0x18,0x02);
+        if (!fired) restoreRegisters();
         try { cam.endBurst(); } catch (Throwable t) { Log.w(TAG,"end",t); }
         try { cam.setBurstListener(null); } catch (Throwable ignored) {}
         try {
@@ -246,22 +299,6 @@ final class QuickBurst {
             cam.setParameters(p);
             cam.setShootingMode(0);
         } catch (Throwable t) { Log.w(TAG,"restore",t); }
-        // Released without shooting: preview is still running and must not change mode.
-        if (fired && !stalled) enterSetupMode();
-    }
-
-    /**
-     * Preview starts from setup mode. If the ISP is still in viewfinder mode, the driver switches
-     * it there and back, which raises two mode interrupts, and collects only one. The other
-     * ends the next capture's wait before its picture exists, and that photo never arrives.
-     * Switching first, with that interrupt masked, leaves the driver one to raise and collect.
-     */
-    private void enterSetupMode() {
-        cam.writeIspReg(0x00,0x10,INT_HIGH_NO_MODE);
-        try {
-            cam.writeIspReg(0x00,0x0B,SETUP_MODE);
-            SystemClock.sleep(MODE_CHANGE_MS); // A masked interrupt cannot be polled.
-        } finally { cam.writeIspReg(0x00,0x10,INT_HIGH); }
     }
 
     private static File file(byte[] text) {

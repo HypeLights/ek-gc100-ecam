@@ -4,16 +4,18 @@ public class DrivePolicyTest {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) {
         check(DrivePolicy.LABELS.length==3);
-        // Quick needs light. Quality never uses the burst pipeline.
-        check(DrivePolicy.useBurst(DrivePolicy.QUICK,1/125.0,400,false));
-        check(DrivePolicy.useBurst(DrivePolicy.QUICK,1/30.0,800,false));
-        check(!DrivePolicy.useBurst(DrivePolicy.QUICK,1/25.0,100,false));
-        check(!DrivePolicy.useBurst(DrivePolicy.QUICK,1/125.0,1600,false));
-        check(!DrivePolicy.useBurst(DrivePolicy.QUICK,1/125.0,800,true));
-        check(!DrivePolicy.useBurst(DrivePolicy.QUICK,0,100,false));
-        for (double t:new double[]{1/8000.0,1/60.0,1}) check(!DrivePolicy.useBurst(DrivePolicy.QUALITY,t,100,false));
-        check(DrivePolicy.useBurst(DrivePolicy.BURST,1/15.0,5000,true));
-        check(!DrivePolicy.useBurst(DrivePolicy.BURST,1/13.0,5000,false));
+        // Fast drives work down to 1/15 s. Quality never uses the burst pipeline.
+        for (int d:new int[]{DrivePolicy.QUICK,DrivePolicy.BURST}) {
+            for (double t:new double[]{1/8000.0,1/125.0,1/30.0,1/15.0}) check(DrivePolicy.useBurst(d,t));
+            for (double t:new double[]{0,1/13.0,1/4.0,1}) check(!DrivePolicy.useBurst(d,t));
+            check(DrivePolicy.dimDenominator(d,true,1/20.0)==30 && DrivePolicy.dimDenominator(d,true,1/15.0)==30);
+            check(DrivePolicy.dimDenominator(d,true,1/13.0)==25 && DrivePolicy.dimDenominator(d,true,1/10.0)==20 && DrivePolicy.dimDenominator(d,true,1/8.0)==15);
+            for (double t:new double[]{1/30.0,1/125.0,1/6.0,1}) check(DrivePolicy.dimDenominator(d,true,t)==0);
+            check(DrivePolicy.dimDenominator(d,false,1/13.0)==0);
+        }
+        for (double t:new double[]{1/8000.0,1/60.0,1}) check(!DrivePolicy.useBurst(DrivePolicy.QUALITY,t));
+        check(DrivePolicy.dimDenominator(DrivePolicy.QUALITY,true,1/13.0)==0);
+        check(DrivePolicy.quickFrames(true)==1 && DrivePolicy.quickFrames(false)==3);
         check(DrivePolicy.denominator("1/60")==60 && DrivePolicy.denominator("1/2000")==2000);
         for (String slow:new String[]{null,"AUTO","0.5\"","1\"","16\"","1/x"}) check(DrivePolicy.denominator(slow)==1);
         // File names written by the HAL.

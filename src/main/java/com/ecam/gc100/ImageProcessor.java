@@ -33,7 +33,18 @@ public class ImageProcessor {
     private static final int STRIP_H = 192;
     private static final int BAND_CHUNK_H = 128;
 
-    private static final ExecutorService GRADE_POOL = Executors.newFixedThreadPool(4);
+    // Developing uses every core. It gives way to the camera service, but stays out of Android's
+    // background group, which would starve it.
+    private static final ExecutorService GRADE_POOL = Executors.newFixedThreadPool(4,new java.util.concurrent.ThreadFactory() {
+        @Override public Thread newThread(final Runnable work) {
+            return new Thread("ECamGrade") {
+                @Override public void run() {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND-1);
+                    work.run();
+                }
+            };
+        }
+    });
 
     static final Runnable PREPARE_SAVE=new Runnable() {
         @Override public void run() {

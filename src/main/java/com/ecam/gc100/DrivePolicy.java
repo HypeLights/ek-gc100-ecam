@@ -12,15 +12,33 @@ final class DrivePolicy {
     static final long SETTLE_MS=110, SETTLE_MAX_MS=500;
     private static final long FOCUS_MEMORY_MS=6000;
 
-    /**
-     * The burst pipeline skips the still pipeline's slow noise reduction and cannot
-     * expose for longer than a preview frame. Quick uses it only with enough light.
-     */
-    static boolean useBurst(int drive,double seconds,int hardwareIso,boolean digitalGain) {
-        if (drive==QUALITY || seconds<=0) return false;
-        if (drive==BURST) return seconds<=1.0/15+1e-6;
-        return seconds<=1.0/30+1e-6 && hardwareIso<=800 && !digitalGain;
+    /** The burst pipeline cannot expose for longer than one slow viewfinder frame. */
+    static final int SLOWEST_DENOMINATOR=15;
+    /** Darker automatic scenes need Quality. */
+    static final double DARKEST_AUTO=1.0/8;
+
+    static boolean useBurst(int drive,double seconds) {
+        return drive!=QUALITY && seconds>0 && seconds<=1.0/SLOWEST_DENOMINATOR+1e-6;
     }
+
+    /**
+     * Shutter denominator for a dim automatic scene, or 0 to keep the planned one. The first burst
+     * frame has either the locked exposure or the viewfinder's own, which is 0.7 stops below the
+     * planned one. Locking close to the viewfinder's makes both look alike, and 1/30 s is quicker.
+     * Leaving the exposure unlocked is no option: the ISP's automatic burst exposure is far too dark.
+     */
+    static int dimDenominator(int drive,boolean auto,double seconds) {
+        if (drive==QUALITY || !auto || seconds<=1.0/30+1e-6 || seconds>DARKEST_AUTO+1e-6) return 0;
+        double wanted=2/seconds; // One stop below the plan, 0.3 below the viewfinder.
+        return wanted>=27.5 ? 30 : wanted>=22.5 ? 25 : wanted>=17.5 ? 20 : SLOWEST_DENOMINATOR;
+    }
+
+    /**
+     * With automatic exposure both possible first frames suit the scene, so one frame is enough
+     * and the live view comes back sooner. Manual settings can be far from the viewfinder's, so
+     * they need the third frame. See firstFrameGood.
+     */
+    static int quickFrames(boolean auto) { return auto ? 1 : QUICK_FRAMES; }
 
     /** True once a new exposure lock applies. The viewfinder fades more slowly, but the burst does not follow it. */
     static boolean settled(int frames,long elapsedMs) {

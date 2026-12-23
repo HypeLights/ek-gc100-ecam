@@ -4,13 +4,13 @@
 
 **New PC migration · 23 December 2026** — [Start here](START-HERE.md) · [Claude handoff](CLAUDE.md) · [Chat and screenshots](handoff/CONVERSATION.md) · [Version archive](handoff/history/README.md)
 
-**E-Cam Studio 12.2** installs as `com.ecam.studio` alongside the original `com.ecam.gc100` app. Studio has its own preferences, signing key and `DCIM/ECamStudio` album. The migration notes above document the older 11.3 release.
+**E-Cam Studio 12.3** installs as `com.ecam.studio` alongside the original `com.ecam.gc100` app. Studio has its own preferences, signing key and `DCIM/ECamStudio` album. The migration notes above document the older 11.3 release.
 
 **E-Cam lets a Samsung Galaxy Camera shoot 16 MP photos with a broken mechanical shutter.**
 
 This project started with a jammed zoom lens. The repair restored the zoom, but the shutter and aperture blades stayed open, washing out daylight shots. E-Cam switches the camera’s image processor to electronic rolling shutter just before each exposure.
 
-[v12.2 speed tests](docs/v12.2.md) · [v11.0 tests](docs/v11.0.md) · [v12.2 source](src/main/) · [Build](#build-on-windows) · [Camera safeguards](#camera-safeguards)
+[v12.3 speed tests](docs/v12.3.md) · [v12.2 burst notes](docs/v12.2.md) · [v11.0 tests](docs/v11.0.md) · [v12.3 source](src/main/) · [Build](#build-on-windows) · [Camera safeguards](#camera-safeguards)
 
 ## Shoot and review
 
@@ -24,7 +24,7 @@ This project started with a jammed zoom lens. The repair restored the zoom, but 
 4. **Tap the sliders** for shooting settings. Hold A, B or C to store the current look, tone, grain, tint, white balance, shifts, sharpness and dynamic range. Tap a saved recipe to restore those settings.
 5. **Tap the bottom-right frame icon** to cycle Standard, Pro and Clean. Hold it for setup. Pro supports a grid, level, histogram, EV scale and center mark. Studio adds framing masks and optional orange and blue stripes for very bright and dark preview areas. These guides leave saved pixels untouched.
 6. **Tap the gallery icon** to review Studio photos or develop a copy.
-7. **Choose Drive** in shooting settings. **Quality** is the default. **Quick** stores a 16 MP photo in about a second when you half-press first, in good light and uses Quality by itself when it gets dark. **Burst** shoots while you hold the shutter. Quick and Burst ask for root once. Half-press first to lock focus and exposure.
+7. **Choose Drive** in shooting settings. **Quick** is the default. It stores a 16 MP photo in under a second and brings the live view back sooner. **Quality** has the least noise and takes about two seconds. Quick switches to it in very dark scenes. **Burst** shoots while you hold the shutter. Quick and Burst ask for root through SuperSU. Until you allow it, every shot uses Quality.
 
 With **Eco-Idle** enabled, the viewfinder slows down when the camera is still. After about 90 seconds of inactivity, standby stops the preview and gyro. While the screen is lit, tap or half-press the shutter to resume.
 
@@ -40,7 +40,7 @@ The two examples use the app’s [FilmCube.java](src/main/java/com/ecam/gc100/Fi
 
 ## How long does a 16 MP photo take?
 
-In **v12.2**, nine of ten Quick shots reached storage 0.8 to 0.9 seconds after the full press, following a half-press. The tenth took 1.4 seconds. Quality delivered its JPEG in 1.7 to 1.8 seconds. These are indoor results, and daylight is untested. Version 12.1 took 2.6 to 3.0 seconds including focus. The [v12.2 notes](docs/v12.2.md) explain how. The chart below shows v11.0.
+In **v12.3**, a Quick shot is stored 0.8 to 0.9 seconds after firing and the live view returns in 1.1 to 1.4 seconds. Quality takes about 2.1 seconds. These are indoor results, and daylight is untested. The [v12.3 notes](docs/v12.3.md) explain how. The chart below shows v11.0.
 
 ![One live v11.0 NEG 400 shot. The corner preview appeared 1.264 seconds after the shutter, the camera JPEG arrived at 2.047 seconds, and saving finished at 3.392 seconds.](docs/images/timing.png)
 
@@ -74,7 +74,7 @@ Use Android Studio JBR, SDK Platform 36, Build Tools 36.0.0 and Zig 0.13.0. Set 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Studio.ps1
 ```
 
-This runs the offline tests and builds `dist/ECam-Studio-v12.2.apk`. The Studio key and Windows-protected password file live under `$HOME\E-Cam-private\keys`. Use `-CreateKey` only when starting a new signing identity. Keep both files outside Git. Windows ties the password file to this account on this computer. Back up the keystore and its password securely before migrating computers.
+This runs the offline tests and builds `dist/ECam-Studio-v12.3.apk`. The Studio key and Windows-protected password file live under `$HOME\E-Cam-private\keys`. Use `-CreateKey` only when starting a new signing identity. Keep both files outside Git. Windows ties the password file to this account on this computer. Back up the keystore and its password securely before migrating computers.
 
 Studio uses Atkinson Hyperlegible for controls. Personal Studio builds also use Gotham Medium for headings and film names when `$HOME\E-Cam-private\fonts\Gotham-Medium.otf` is present. Without that file they use Atkinson Hyperlegible Bold. Keep Gotham outside the repository and omit it from builds for distribution.
 

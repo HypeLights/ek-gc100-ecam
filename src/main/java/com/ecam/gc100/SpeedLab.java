@@ -54,8 +54,10 @@ final class SpeedLab {
             }
             else if ("mixed".equals(test)) {
                 // A still before any burst, then stills that each follow one.
+                lab.limit("fresh");
                 lab.shot("before burst",denom,iso,0);
-                for (int i=0;i<4;i++) { lab.bursts(args,denom,iso); lab.shot("after burst",denom,iso,0); lab.shot("second still",denom,iso,0); }
+                lab.limit("after still");
+                for (int i=0;i<4;i++) { lab.bursts(args,denom,iso); lab.limit("after burst"); lab.shot("after burst",denom,iso,0); lab.shot("second still",denom,iso,0); }
             }
             else lab.stages();
         } catch (Throwable t) { Log.e(TAG,"FAILED",t); }
@@ -144,8 +146,11 @@ final class SpeedLab {
         }
         long restart=now();
         cam.startPreview();
-        Log.i(TAG,String.format(Locale.US,"shot %-20s setup=%d call=%d postview=%d jpeg=%d kb=%d sensor=%d/%d preview=%d level=%s",
-                label,fire-begin,returned-fire,at[0]-fire,at[1]-fire,data[0]==null?0:data[0].length/1024,n,d,now()-restart,level));
+        long shown=now();
+        int seen=frames;
+        while (frames==seen && now()-shown<1500) SystemClock.sleep(2);
+        Log.i(TAG,String.format(Locale.US,"shot %-20s setup=%d call=%d postview=%d jpeg=%d kb=%d sensor=%d/%d preview=%d first=%d level=%s",
+                label,fire-begin,returned-fire,at[0]-fire,at[1]-fire,data[0]==null?0:data[0].length/1024,n,d,shown-restart,now()-shown,level));
         Thread.sleep(250);
     }
 
@@ -160,6 +165,12 @@ final class SpeedLab {
         superfine(false);
         shot("stock JPEG 1/125 800",125,800,0);
         superfine(true);
+    }
+
+    private void limit(String when) {
+        int[] v=new int[4];
+        for (int k=0;k<4;k++) v[k]=cam.readIspReg(0x0B,0x0F+k);
+        Log.i(TAG,String.format(Locale.US,"JPEG limit %s %02x%02x%02x%02x",when,v[0],v[1],v[2],v[3]));
     }
 
     private static void clean(File dir) {
@@ -193,7 +204,7 @@ final class SpeedLab {
             quick.startPercent=args.getInt("start",quick.startPercent);
             quick.releaseMs=args.getInt("release",quick.releaseMs);
             quick.againMs=args.getInt("again",quick.againMs);
-            quick.arm(hal(denom),denom,String.valueOf(Math.min(3200,iso)),iso>3200?6400:0);
+            quick.arm(hal(denom),denom,String.valueOf(Math.min(3200,iso)),iso>3200?6400:0,args.getBoolean("timed",true));
             // The odd step lands each start at a different point of the sensor's frame.
             Thread.sleep(args.getInt("settle",500)+r*7%34);
             final long t=now();
@@ -207,9 +218,16 @@ final class SpeedLab {
             String sensor=cam.imageTimeNum()+"/"+cam.imageTimeDen();
             long back=now();
             quick.disarm();
+            long disarmed=now();
+            boolean back2live=true;
             if (quick.stalled()) failed++;
-            else cam.startPreview();
-            Log.i(TAG,"round "+r+" frames="+frames+" saved"+saved+" sensor="+sensor+" preview="+(now()-back));
+            else if (!(back2live=quick.startPreview())) failed++;
+            long shown=now();
+            int seen=this.frames;
+            while (this.frames==seen && now()-shown<1000) SystemClock.sleep(2);
+            Log.i(TAG,"round "+r+" frames="+frames+" saved"+saved+" sensor="+sensor+" burstMs="+(back-t)+" disarm="+(disarmed-back)+" preview="+(shown-disarmed)+" first="+(now()-shown)+" liveMs="+(now()-t)+(back2live ? "" : " SLOW RESTART"));
+            String later=cam.imageTimeNum()+"/"+cam.imageTimeDen();
+            if (!later.equals(sensor)) Log.i(TAG,"sensor time changed after restart "+sensor+" to "+later);
             if (count>=3) judge(r,dir);
             if (!sheets) clean(dir); // Long runs would fill the camera at 6 MB a round.
             Thread.sleep(args.getInt("gap",300));

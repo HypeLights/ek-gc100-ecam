@@ -62,6 +62,15 @@ final class IspLine {
         if (done!=2) throw new IllegalStateException("ISP hold "+done);
     }
 
+    static boolean holding() { return (ParallelJpeg.ispState()&1)!=0; }
+    static boolean askWaiting() { return (ParallelJpeg.ispState()&2)!=0; }
+
+    /** Waits for a hold to begin and then a little longer. Requests a register that is 1 after a burst start. Whoever reads next gets that answer. */
+    static void ask(int waitMicros) {
+        int sent=ParallelJpeg.ispAsk(waitMicros);
+        if (sent!=1) throw new IllegalStateException("ISP ask "+sent);
+    }
+
     private static void send(int which) {
         int sent=ParallelJpeg.isp(which);
         if (sent!=1) throw new IllegalStateException("ISP line "+sent);

@@ -20,6 +20,10 @@ final class ParallelJpeg {
     static native int isp(int which);
     /** Occupies the ISP bus with one harmless read of this many bytes. Returns 2 when done. */
     static native int ispHold(int bytes);
+    /** Bit 0 while ispHold occupies the bus, bit 1 while ispAsk waits for it. */
+    static native int ispState();
+    /** Waits for ispHold to begin, then for waitMicros, and requests register 0B:00 without collecting the answer. Returns 1 when sent. */
+    static native int ispAsk(int waitMicros);
     private static native int offsets(byte[] src,int[] ranges);
     private static native int analyze(byte[] jpeg,int length,int[] info);
     private static native int join(byte[] jpeg,int length,int[] info,int[] carry,byte[] out,boolean last);

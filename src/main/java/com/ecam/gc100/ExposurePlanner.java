@@ -73,6 +73,13 @@ final class ExposurePlanner {
             errorEv=target>0?Math.log(sec*hardwareIso()/target)/Math.log(2):0;
             belowFloor=floor>0 && sec*floor>1.001;
         }
+        /** The same ISO at another table speed. */
+        Plan at(int d){
+            int i=0;
+            while(SHORT[i]!=d)i++;
+            return new Plan(iso,18+i,0,sec*hardwareIso()/Math.pow(2,errorEv),0);
+        }
+        boolean same(Plan p){return p.iso==iso && p.hal==hal && p.denom==denom;}
         int hardwareIso(){return Math.min(5000,iso);}
         String isoText(){return iso>=10000?"H"+(iso/1000)+"K":String.valueOf(iso);}
         String timeText(){
