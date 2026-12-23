@@ -1,0 +1,431 @@
+diff --git a/src/main/java/com/ecam/gc100/ExposurePlanner.java b/src/main/java/com/ecam/gc100/ExposurePlanner.java
+--- a/src/main/java/com/ecam/gc100/ExposurePlanner.java
++++ b/src/main/java/com/ecam/gc100/ExposurePlanner.java
+@@ -3,7 +3,7 @@
+ /** One meter sample and one decision for the HUD, exposure preview and still camera.
+  * The iris is fixed wide open. Only shutter time and ISO are controllable. */
+ final class ExposurePlanner {
+-    static final int[] MM={23,28,35,42,52,64,78,93,116,143,175,214,263,322,394,483};
++    static final int[] MM={23,28,35,42,52,64,78,93,116,143,173,214,263,322,394,483};
+     static final float[] APERTURE={2.8f,2.9f,3f,3.2f,3.4f,3.6f,3.8f,3.9f,4f,4.3f,4.6f,4.9f,5.2f,5.5f,5.7f,5.9f};
+     static final int[] ISO={50,100,200,400,800,1600,3200,5000,10000};
+     static final int[] FLOOR={0,-1,60,125,250,500};
+@@ -45,6 +45,19 @@
+         Meter(double sec,int iso,float iris,int zoom,long at){
+             this.sec=sec;this.iso=iso;this.iris=iris;this.zoom=zoom;this.at=at;
+         }
++        // The meter can alternate between adjacent stops (e.g. 1/15 and
++        // 1/20) even on a steady scene. Blend small changes in EV, reset
++        // immediately for new scenes, zoom steps and stale readings.
++        static Meter next(Meter prev,double sec,int iso,float iris,int zoom,long now){
++            if(prev!=null && prev.valid(zoom,now) && now-prev.at<700 && iso==prev.iso){
++                double change=Math.log(sec/prev.sec);
++                if(Math.abs(change)<.55){
++                    double weight=1-Math.exp(-Math.max(25,now-prev.at)/280.0);
++                    sec=prev.sec*Math.exp(weight*change);
++                }
++            }
++            return new Meter(sec,iso,iris,zoom,now);
++        }
+         boolean valid(int step,long now){
+             return sec>0 && sec<=16 && iso>0 && zoom==step && now>=at && now-at<=3000;
+         }
+@@ -83,6 +96,27 @@
+         return m.iso*m.sec*leaf/excess;
+     }
+ 
++    private static double effectiveIso(int iso){
++        return iso==20000?5000*2.5:iso==10000?5000*1.65:Math.min(5000,iso);
++    }
++
++    static boolean dim(Meter m){
++        return m!=null && m.iso>=200 && m.sec>=1.0/50;
++    }
++
++    // The wide-angle preview in dim light was 5-8 luma levels above the
++    // JPEG. The difference increased in deep shadows with a locked shutter.
++    // Keep this bounded correction out of the file and the EV meter.
++    static float previewEv(Meter m,Plan p){
++        if(p==null)return 0;
++        double ev=p.errorEv;
++        if(dim(m)){
++            ev-=.15*Math.max(0,1-m.zoom/4.0);
++            ev+=Math.max(-.65,Math.min(0,ev*.30));
++        }
++        return (float)ev;
++    }
++
+     // tvHal=0 follows the scene, iso=0 permits auto ISO. The shutter floor
+     // is a preference. The ISO limit is hard and the user's locks always win.
+     static Plan plan(Meter m,int tvHal,int tvExtra,int iso,int floor,int ceiling){
+@@ -94,7 +128,7 @@
+                 double t=tvExtra>0?1.0/tvExtra:tvHal<18?LONG[tvHal]:1.0/SHORT[tvHal-18];
+                 double wanted=target/t,best=Double.MAX_VALUE;
+                 for(int step:ISO)if(step<=ceiling){
+-                    double e=Math.abs(Math.log(step/wanted));
++                    double e=Math.abs(Math.log(effectiveIso(step)/wanted));
+                     if(e<best){fixed=step;best=e;}
+                 }
+             }
+@@ -110,11 +144,25 @@
+                     selected=step;break;
+                 }
+             }
++            // In indoor light the GC100 shortened both 1/60 and 1/80 to 1/100.
++            // Where possible use the next native stop with the same exposure
++            // budget. Never override a lock or invoke digital gain for this.
++            double speed=selected/target;
++            if(dim(m) && floor>0 && speed>=59 && speed<=81 && selected<=1600 && selected*2<=ceiling)
++                selected*=2;
+             if(selected/target>8000 && target*8000<100)selected=50;
+         }
+         // H10K describes the digital push, not a real ISO 10000 sensor.
+-        double effective=selected==10000?5000*1.65:Math.min(5000,selected);
++        double effective=effectiveIso(selected);
+         double t=target/effective;
++        // Avoid the observed 1/120 -> 1/100 rounding. Prefer native
++        // steps around that boundary, without crossing the requested floor.
++        if(iso==0 && floor>0 && floor<=100 && dim(m)){
++            double speed=1/t;
++            if(speed>100 && speed<=112)t=1.0/100;
++            else if(speed>112 && speed<=132)t=1.0/125;
++            else if(floor<=50 && speed>50 && speed<59)t=1.0/50;
++        }
+         int hal=closestTv(t);
+         int denom=t<=1.0/3?Math.min(8000,Math.max(3,(int)Math.round(1/t))):0;
+         return new Plan(selected,hal,denom,target,iso==0?floor:0);
+diff --git a/src/main/java/com/ecam/gc100/JpegMetadata.java b/src/main/java/com/ecam/gc100/JpegMetadata.java
+--- a/src/main/java/com/ecam/gc100/JpegMetadata.java
++++ b/src/main/java/com/ecam/gc100/JpegMetadata.java
+@@ -4,7 +4,7 @@
+ import java.io.OutputStream;
+ import java.util.ArrayList;
+ 
+-/** Bounded TIFF reader for camera JPEGs. Never mutates the capture buffer. */
++/** Bounded TIFF reader for camera JPEGs. Only useSensorTime edits fresh captures. */
+ final class JpegMetadata {
+     private final byte[] src;
+     private final int base, end;
+@@ -42,17 +42,26 @@
+         if (sub != 0) directory(sub, photo);
+     }
+ 
+-    String exposureSummary(){
+-        StringBuilder result=new StringBuilder("EXIF");
+-        for(int e:photo){
+-            int tag=u16(e);
+-            if((tag==0x829a || tag==0x829d || tag==0x920a) && size(e)==8 && u16(e+2)==5){
+-                int p=checked(u32(e+8),8);
+-                result.append(tag==0x829a?" seconds=":tag==0x829d?" f=":" focal=").append(u32(p)).append('/').append(u32(p+4));
++    // Only on a fresh 16MP capture, before dispatch to the save worker.
++    // Some GC100 JPEGs retain the metering time even after a manual lock.
++    // Reject missing or implausible readbacks and preserve the original header.
++    boolean useSensorTime(int n, int d, double requested) {
++        if (d != 20000 || n <= 0 || n > 16*d || !(requested > 0)
++                || n < .5*d*requested || n > 1.5*d*requested) return false;
++        for (int e : photo) {
++            if (u16(e) != 0x829a || u16(e+2) != 5 || u32(e+4) != 1) continue;
++            int p = checked(u32(e+8), 8);
++            int a = n, b = d;
++            while (b != 0) {
++                int remainder = a % b;
++                a = b;
++                b = remainder;
+             }
++            put32(src, p, n/a);
++            put32(src, p+4, d/a);
++            return true;
+         }
+-        if(isoOffset>=0)result.append(" iso=").append(u16(isoOffset));
+-        return result.toString();
++        return false;
+     }
+ 
+     private int u16(int p) {
+diff --git a/src/main/java/com/ecam/gc100/MainActivity.java b/src/main/java/com/ecam/gc100/MainActivity.java
+--- a/src/main/java/com/ecam/gc100/MainActivity.java
++++ b/src/main/java/com/ecam/gc100/MainActivity.java
+@@ -124,18 +124,20 @@
+     private static final String[] XENON_SUBS = {"Rolling Shutter", "Native TTL Flash", "Rolling Strobe"};
+     private static final String[] FLASH_PWR_LABELS = {"1/4", "1/2", "3/4", "FULL"};
+ 
+-    private static final String[] TV_LABELS = {
+-            "AUTO", "1/8000", "1/4000", "1/2000", "1/1000", "1/500", "1/250", "1/125",
+-            "1/60", "1/30", "1/15", "1/4", "1\"", "4\"", "8\"", "16\""
+-    };
+-    private static final int[] TV_INDICES = {
+-            0, 46, 46, 46, 43, 40, 37, 34,
+-            31, 28, 25, 19, 13, 7, 4, 1
+-    };
+-    private static final int[] TV_ISPD_DENOM = {
+-            0, 8000, 4000, 0, 0, 0, 0, 0,
+-            0, 0, 0, 0, 0, 0, 0, 0
+-    };
++    // Keep the two extended electronic speeds and expose every native stop.
++    private static final int[] LEGACY_TV_HAL={0,46,46,46,43,40,37,34,31,28,25,19,13,7,4,1};
++    private static final int TV_COUNT=SecCameraBridge.SHUTTER_TABLE.length+2;
++    private static final String[] TV_LABELS=new String[TV_COUNT];
++    private static final int[] TV_INDICES=new int[TV_COUNT], TV_ISPD_DENOM=new int[TV_COUNT];
++    static {
++        TV_LABELS[0]="AUTO";
++        TV_ISPD_DENOM[1]=8000;
++        TV_ISPD_DENOM[2]=4000;
++        for(int i=1;i<TV_COUNT;i++){
++            TV_INDICES[i]=TV_COUNT-Math.max(3,i);
++            TV_LABELS[i]=i<3?"1/"+TV_ISPD_DENOM[i]:SecCameraBridge.SHUTTER_TABLE[TV_INDICES[i]];
++        }
++    }
+ 
+     private static final String[] FILM_SUBTITLES = {
+             "Clean Std", "Doc Chrome", "Superia Neg", "Amber Bloom", "Soft Reala", "Vivid Slide", "Acros B&W+", "Halation 800T", "Olive & Slate", "Teal & Amber"
+@@ -400,18 +402,19 @@
+     private final Runnable zoomPollTask = new Runnable() {
+         @Override public void run() {
+             if (cam != null && (!"zoom-stop".equals(activeZoomAction) || settlePolls>0)) {
++                final boolean settled="zoom-stop".equals(activeZoomAction) && settlePolls==1;
++                if (settlePolls>0 && !busy.get()) settlePolls--;
+                 camExec.execute(new Runnable() {
+                     @Override public void run() {
+                         if (cam != null && !busy.get()){
+                             int step=cam.getCurrentZoomLevel();
+                             updateZoomDisplay(step);
+-                            if("zoom-stop".equals(activeZoomAction) && settlePolls==0)readFocal(cam,step);
++                            if(settled)readFocal(cam,step);
+                         }
+                     }
+                 });
+-                if (settlePolls>0) settlePolls--;
+                 uiHandler.postDelayed(this, 150L);
+-            }
++            } else settlePolls=0;
+         }
+     };
+ 
+@@ -510,7 +513,8 @@
+         timerIdx = clampIdx(sp.getInt("timer", 0), TIMER_SECS.length);
+         steadyMode = clampIdx(sp.getInt("steady", 0), STEADY_LABELS.length);
+         hiRes16Mp = sp.getBoolean("hires_16mp", true);
+-        tvIdx = clampIdx(sp.getInt("tv_idx", 0), TV_LABELS.length);
++        int oldTv=clampIdx(sp.getInt("tv_idx",0),LEGACY_TV_HAL.length);
++        tvIdx=clampIdx(sp.getInt("tv_full_idx",oldTv<3?oldTv:TV_COUNT-LEGACY_TV_HAL[oldTv]),TV_COUNT);
+         // SAFETY: Always default Xenon to OFF on cold launch so forgotten NIGHT flash
+         // can never silently disable electronic rolling shutter in bright daylight!
+         xenonMode = 0;
+@@ -578,7 +582,7 @@
+                 .putInt("timer", timerIdx)
+                 .putInt("steady", steadyMode)
+                 .putBoolean("hires_16mp", hiRes16Mp)
+-                .putInt("tv_idx", tvIdx)
++                .putInt("tv_full_idx", tvIdx)
+                 .putInt("xenon_mode", xenonMode)
+                 .putInt("flash_pwr", flashPowerIdx)
+                 .putBoolean("slit_v", slitVertical)
+@@ -1982,7 +1986,7 @@
+         ExposurePlanner.Plan p=currentPlan();
+         if((mode&1)==0)tvIdx=0;
+         else if(tvIdx==0){
+-            tvIdx=8;
++            tvIdx=TV_COUNT-31; // 1/60 s
+             double best=Double.MAX_VALUE;
+             if(p!=null)for(int i=1;i<TV_LABELS.length;i++){
+                 double diff=Math.abs(Math.log(ExposurePlanner.seconds(TV_LABELS[i])/p.sec));
+@@ -2163,7 +2167,7 @@
+         ExposurePlanner.Plan p=currentPlan();
+         double err=p!=null?p.errorEv:0;
+         glView.setNightGain(p!=null?p.push():still?ISO_NIGHT_GAIN[isoIdx]:1f);
+-        glView.setPreviewEv((float)err);
++        glView.setPreviewEv(ExposurePlanner.previewEv(reading(),p));
+         boolean video=currentMode==MODE_VIDEO;
+         dockLblTv.setText(video?"VIDEO":tv?"Tv LOCK":p!=null&&p.belowFloor?"ISO LIMIT":"SHUTTER");
+         dockValTv.setText(video?(videoRecorder.isRecording()?"REC":"1080p"):p!=null?p.timeText():tv?TV_LABELS[tvIdx]:liveShutter);
+@@ -2458,7 +2462,8 @@
+                     cam=c;
+                     c.setShutterSoundEnable(shutterSound);
+                     c.setZoomStepListener(new SecCameraBridge.ZoomLevelListener() {
+-                        @Override public void onZoomLevel(int level) { if(cam==c) updateZoomDisplay(level); }
++                        @Override public void onZoomLevel(int level) { // This callback reports motion status, not the lens position.
++                            if(cam==c) scheduleZoomReadback(); }
+                     });
+                     c.setTelemetryListener(new SecCameraBridge.TelemetryListener() {
+                         @Override public void onTelemetry(String shutterStr, float fNum, int iso, float lv, int p1, int p2) {
+@@ -2468,7 +2473,7 @@
+                             if(now<acceptMeterAt)return;
+                             double sec=ExposurePlanner.seconds(shutterStr);
+                             if(sec<=0 || iso<=0)return;
+-                            meter=new ExposurePlanner.Meter(sec,iso,fNum,currentZoomLevel,now);
++                            meter=ExposurePlanner.Meter.next(meter,sec,iso,fNum,currentZoomLevel,now);
+                             liveShutter = shutterStr;
+                             if (fNum >= 2.0f && fNum <= 16.0f) liveFNum = fNum;
+                             liveAutoIso = iso;
+@@ -2995,6 +3000,7 @@
+         });
+ 
+         uiHandler.removeCallbacks(zoomPollTask);
++        settlePolls=0;
+         if (!"zoom-stop".equals(act)) uiHandler.postDelayed(zoomPollTask, 115L);
+         else scheduleZoomReadback();
+     }
+@@ -3006,9 +3012,12 @@
+ 
+     private void scheduleZoomReadback(){
+         uiHandler.post(new Runnable(){public void run(){
+-            uiHandler.removeCallbacks(zoomPollTask);
+-            settlePolls=10;
+-            uiHandler.postDelayed(zoomPollTask,120);
++            if(cam==null || !"zoom-stop".equals(activeZoomAction))return;
++            if(settlePolls==0){
++                uiHandler.removeCallbacks(zoomPollTask);
++                uiHandler.postDelayed(zoomPollTask,80);
++            }
++            settlePolls=6;
+         }});
+     }
+ 
+@@ -3173,10 +3182,6 @@
+ 
+     private void capturePhoto() {
+         if (!busy.compareAndSet(false, true)) return;
+-        final int shot=++shotId;
+-        awaitingPreview=true;
+-        thumbView.invalidate();
+-        reviewRequested=false;
+         final long pressed=android.os.SystemClock.elapsedRealtime();
+         final boolean use16Mp = hiRes16Mp;
+         final boolean useSteady = (steadyMode == 1) || (steadyMode == 0 && currentZoomLevel >= 7);
+@@ -3188,10 +3193,15 @@
+         final int tint = bwTint;
+         final int lockedTvIdx = tvIdx;
+         final int lockedIsoIdx = isoIdx;
++        final int lockedZoom=currentZoomLevel;
+         final ExposurePlanner.Plan lockedPlan=currentPlan();
+         if(use16Mp && xMode==0 && lockedPlan==null){
+-            busy.set(false); awaitingPreview=false; thumbView.invalidate(); showToast("Waiting for a fresh meter reading"); return;
+-        }
++            busy.set(false); showToast("Waiting for a fresh meter reading"); return;
++        }
++        final int shot=++shotId;
++        awaitingPreview=true;
++        thumbView.invalidate();
++        reviewRequested=false;
+         final int lockedIspdIso = ISO_ISPD_BOOST[lockedIsoIdx];
+         final float lockedNightGain = ISO_NIGHT_GAIN[lockedIsoIdx];
+         final int lockedExifIso = ISO_EXIF_OVERRIDE[lockedIsoIdx];
+@@ -3207,6 +3217,15 @@
+                 boolean holderNotSubmitted=true;
+                 try {
+                     final long entered=android.os.SystemClock.elapsedRealtime();
++                    if(lockedPlan!=null){
++                        int step=cam.getCurrentZoomLevel();
++                        if(step>=0 && step!=lockedZoom){
++                            updateZoomDisplay(step);
++                            failedShot(shot,null);
++                            showToast("Zoom changed — wait for the meter");
++                            return;
++                        }
++                    }
+                     GyroSteadyTrigger.Result steadyRes = null;
+                     if (useSteady && gyroTrigger.isAvailable()) {
+                         steadyRes = gyroTrigger.waitForSteadyValley(0.85f, steadyBudget);
+@@ -3314,7 +3333,7 @@
+                         try { procExec.execute(ImageProcessor.PREPARE_SAVE); }
+                         catch (RuntimeException ignored) { /* Save path can initialize lazily. */ }
+                     }
+-                    long timeoutMs = (use16Mp && (lockedTvIdx >= 12 || lockedPlan!=null && lockedPlan.sec>=1)) ? 24000L : 8000L;
++                    long timeoutMs = (use16Mp && (lockedTvIdx>0 && TV_INDICES[lockedTvIdx]<=13 || lockedPlan!=null && lockedPlan.sec>=1)) ? 24000L : 8000L;
+                     latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+                     final long dt = System.currentTimeMillis() - t0;
+ 
+@@ -3329,9 +3348,18 @@
+                         showToast("Capture timeout — try again");
+                     } else {
+                         final GyroSteadyTrigger.Result sRes = steadyRes;
+-                        final String expTag=lockedPlan==null?"":" "+lockedPlan.timeText()+" ISO"+lockedPlan.isoText();
+-                        JpegMetadata exif=JpegMetadata.read(jpeg);
+-                        if(exif!=null && use16Mp)Log.i("ECamMeter",exif.exposureSummary()+" sensor="+cam.imageTimeNum()+"/"+cam.imageTimeDen()+" eq="+cam.equivalentMm());
++                        String actual="";
++                        if(lockedPlan!=null){
++                            String time=lockedPlan.timeText();
++                            JpegMetadata exif=JpegMetadata.read(jpeg);
++                            int n=cam.imageTimeNum(),d=cam.imageTimeDen();
++                            boolean verified=exif!=null && exif.useSensorTime(n,d,lockedPlan.sec);
++                            if(verified && Math.abs(n/(d*lockedPlan.sec)-1)>.04)
++                                time=n*2<=d?"1/"+Math.round((double)d/n):String.format(Locale.US,"%.2f\"", (double)n/d);
++                            Log.i("ECamMeter","sensor="+n+"/"+d+" verified="+verified);
++                            actual=" "+time+" ISO"+lockedPlan.isoText();
++                        }
++                        final String expTag=actual;
+                         final float finalNightGain = effNightGain;
+                         final int finalExifIso = effExifIso;
+                         final boolean graded = FilmLooks.needsCpuPass(look, grain, tone, finalNightGain);
+diff --git a/tests/ExposurePlannerTest.java b/tests/ExposurePlannerTest.java
+--- a/tests/ExposurePlannerTest.java
++++ b/tests/ExposurePlannerTest.java
+@@ -23,6 +23,21 @@
+             check(ExposurePlanner.plan(m,46,8000,50,500,5000).denom==8000,"manual fast");
+         }
+         check(ExposurePlanner.plan(dark,0,0,400,500,100).sec==.5,"ISO priority");
++        Meter room=meter(1.0/15,400);
++        Plan indoor=auto(room,60,3200);
++        check(indoor.iso==3200 && indoor.denom==125 && Math.abs(indoor.errorEv)<.1,"avoid rounded indoor shutter");
++        check(auto(room,60,1600).iso==1600 && auto(room,60,1600).denom==60,"respect indoor ceiling");
++        check(ExposurePlanner.plan(room,31,0,1600,60,3200).timeText().equals("1/60"),"keep manual shutter");
++        check(ExposurePlanner.plan(meter(1,100),0,0,20000,0,400).denom==125,"digital ISO push");
++        check(ExposurePlanner.previewEv(room,indoor)<0,"indoor preview");
++        Meter blended=Meter.next(room,1.0/20,400,2.8f,0,300);
++        check(blended.sec>1.0/20 && blended.sec<room.sec,"smooth adjacent stops");
++        check(Meter.next(blended,.004,400,2.8f,0,400).sec==.004,"fast light change");
++        check(Meter.next(blended,.05,400,3.4f,4,400).sec==.05,"zoom resets filter");
++        check(Meter.next(blended,.05,400,2.8f,0,2000).sec==.05,"stale filter reset");
++        check(auto(room,125,3200).denom==120,"no extra slowdown below high floor");
++        check(auto(meter(1.0/30,100),60,3200).iso==200,"avoid daylight ISO increase");
++        check(ExposurePlanner.previewEv(bright,tv2)==(float)tv2.errorEv,"daylight preview unchanged");
+         int count=0;
+         for(int limit:new int[]{400,800,1600,3200,5000,10000})
+         for(int floor:new int[]{0,40,60,125,250,500})
+diff --git a/tests/JpegMetadataTest.java b/tests/JpegMetadataTest.java
+new file mode 100644
+--- /dev/null
++++ b/tests/JpegMetadataTest.java
+@@ -0,0 +1,42 @@
++package com.ecam.gc100;
++
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.util.Arrays;
++
++public final class JpegMetadataTest {
++    static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
++
++    static byte[] capture(ByteOrder order) {
++        ByteBuffer b=ByteBuffer.allocate(66);
++        b.putShort((short)0xffd8).putShort((short)0xffe1).putShort((short)60);
++        b.putInt(0x45786966).putShort((short)0);
++        b.order(order).putShort((short)(order==ByteOrder.LITTLE_ENDIAN?0x4949:0x4d4d));
++        b.putShort((short)42).putInt(8);
++        b.putShort((short)1).putShort((short)0x8769).putShort((short)4).putInt(1).putInt(26).putInt(0);
++        b.putShort((short)1).putShort((short)0x829a).putShort((short)5).putInt(1).putInt(44).putInt(0);
++        b.putInt(1).putInt(20).put((byte)0xff).put((byte)0xd9);
++        return b.array();
++    }
++
++    public static void main(String[] args) {
++        for(ByteOrder order:new ByteOrder[]{ByteOrder.LITTLE_ENDIAN,ByteOrder.BIG_ENDIAN}){
++            byte[] jpeg=capture(order),expected=jpeg.clone();
++            JpegMetadata meta=JpegMetadata.read(jpeg);
++            check(meta!=null && !meta.useSensorTime(0,20000,.004)
++                    && !meta.useSensorTime(80,0,.004) && !meta.useSensorTime(1000,20000,.004)
++                    && Arrays.equals(jpeg,expected),"failed sensor read changed capture");
++            check(meta.useSensorTime(80,20000,.004),"valid sensor read rejected");
++            ByteBuffer.wrap(expected).order(order).putInt(60,250);
++            check(Arrays.equals(jpeg,expected),"only exposure rational should change");
++            byte[] header=meta.gradedHeader(0);
++            check(ByteBuffer.wrap(header).order(order).getInt(header.length-4)==250,"graded JPEG time");
++            check(meta.useSensorTime(200,20000,1.0/60)
++                    && ByteBuffer.wrap(jpeg).order(order).getInt(60)==100,"actual shutter rounding");
++            ByteBuffer.wrap(jpeg).order(order).putInt(48,9999);
++            check(JpegMetadata.read(jpeg)==null,"invalid offset");
++            check(JpegMetadata.read(Arrays.copyOf(jpeg,40))==null,"truncated header");
++        }
++        System.out.println("PASS sensor time, EXIF byte order, graded output and invalid readings");
++    }
++}

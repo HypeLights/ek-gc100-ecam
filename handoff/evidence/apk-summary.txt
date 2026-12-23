@@ -1,0 +1,5 @@
+GC100-ECam-v11.3.apk
+271209 bytes
+SHA-256 5a2f98a66c6555e45c917e4322961e79eb2b4d3b67e54b2bb42ddebeacf683a5
+APK contents include classes.dex, res/raw/grade.bc and lib/armeabi-v7a/libecam.so.
+The original build output is in the local workspace under dist/. The handoff contains source and build evidence only.

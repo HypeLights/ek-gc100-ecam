@@ -1,0 +1,16 @@
+plugins { id 'java' }
+repositories { mavenCentral(); google() }
+configurations { androidTestLib }
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation('org.robolectric:robolectric:4.15.1') { exclude group:'androidx.test'; exclude group:'androidx.test.espresso' }
+    testImplementation 'org.robolectric:android-all:14-robolectric-10818077'
+    androidTestLib('androidx.test:monitor:1.7.2@aar') {transitive=false}
+    androidTestLib('androidx.test.espresso:espresso-idling-resource:3.6.1@aar') {transitive=false}
+    testImplementation files('../classes.jar',fileTree('aar'){include '*.jar'})
+}
+tasks.register('unpack'){
+    doLast { configurations.androidTestLib.each { f -> copy { from zipTree(f); include 'classes.jar'; rename 'classes.jar', f.name+'.jar'; into 'aar' } } }
+}
+compileTestJava.dependsOn 'unpack'
+test { systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'; maxHeapSize='1700m'; testLogging {exceptionFormat='full';showStandardStreams=true} }
