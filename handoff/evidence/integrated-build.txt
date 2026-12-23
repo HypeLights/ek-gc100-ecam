@@ -1,0 +1,31 @@
+look 8 tone 0 161b21 828281 f0ebe4 b98168 6d753f 497da5
+look 8 tone 1 0e141b 818180 f5f0ea bb836a 6a733d 487ca5
+look 8 tone 2 070d14 818080 faf6ef bd846b 67703a 487ca4
+look 9 tone 0 111d20 838382 f2ece3 be8369 6a793b 4781b2
+look 9 tone 1 0a161a 838281 f8f1e9 c0856a 677638 4681b2
+look 9 tone 2 040f12 828180 fcf7ef c2876c 657435 4681b2
+Grain mean -1.101, 1px correlation 0.562
+PASS 393216 interpolations, 6 tone ramps, continuous grain across 144-row tiles
+PASS shutter, repeat, full-only, release race, next capture, queued launches and 16 handoff cases
+HorizonTest OK
+PASS 51840 auto exposures, priority modes, manual locks and stale samples
+PASS sensor time, EXIF byte order, graded output and invalid readings
+Five host suites passed.
+warning: Renderscript is deprecated: Please refer to the migration guide (https://developer.android.com/guide/topics/renderscript/migration-guide) for the proposed alternatives.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Verifies
+Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+SUCCESS: Built [checkout]\dist\GC100-ECam-v11.3.apk & [checkout]\releases\GC100-ECam-v11.3.apk (275305 bytes)
+Verified API 16 v1 signature, certificate and ARMv7/RenderScript payload. Signer 8a5c7ea51c6f95500443164b2232b8420c428cdf28500125b43de8c25c6e7ab3
+
+Algorithm : SHA256
+Hash      : 89A26F128F5002959C988FC66C3B8B4C329220962AA650C51137C4F3819F158C
+Path      : [checkout]\dist\GC100-ECam-v11.3.apk
+

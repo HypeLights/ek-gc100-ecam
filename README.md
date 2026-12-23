@@ -2,6 +2,10 @@
 
 # GC100 E-Cam
 
+**New PC migration · 23 December 2026** — [Start here](START-HERE.md) · [Claude handoff](CLAUDE.md) · [Chat and screenshots](handoff/CONVERSATION.md) · [Version archive](handoff/history/README.md)
+
+The root contains the integrated v11.3 build. It passed offline checks and build verification. The last confirmed hardware version in this project’s test notes was v11.2. Verify what is on the camera before updating.
+
 **E-Cam lets a Samsung Galaxy Camera shoot 16 MP photos with a broken mechanical shutter.**
 
 This project started with a jammed zoom lens. The repair restored the zoom, but the shutter and aperture blades stayed open, washing out daylight shots. E-Cam switches the camera’s image processor to electronic rolling shutter just before each exposure.
@@ -58,7 +62,7 @@ Both outputs matched the Java encoder byte for byte. These are individual runs. 
 
 ## Build on Windows
 
-**Target** · Samsung EK-GC100 running Android 4.1.2 (API 16) with Samsung camera libraries. The package is `com.ecam.gc100`. The [v11.0 tag](https://github.com/HypeLights/ek-gc100-ecam/tree/v11.0) preserves the tested source. v11.2 is the build currently installed on the test camera. v11.3 adds the viewfinder refinements described above and steadier metering; it passed local checks and still needs on-camera validation.
+**Target** · Samsung EK-GC100 running Android 4.1.2 (API 16) with Samsung camera libraries. The package is `com.ecam.gc100`. The [v11.0 tag](https://github.com/HypeLights/ek-gc100-ecam/tree/v11.0) preserves the tested source. v11.2 was confirmed on the test camera on 21 December 2026. v11.3 adds the viewfinder refinements described above and steadier metering; it passed local checks and still needs on-camera validation.
 
 Install Android Studio with its bundled JBR, Android SDK Platform 36 and Build Tools 36.0.0. Run the following in PowerShell from the repository root.
 
