@@ -10,7 +10,6 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.Typeface;
 import android.view.View;
 
 /**
@@ -64,6 +63,14 @@ public class HudOverlayView extends View {
     private boolean scanVertical = false;
     private String centerCountdown = null;
 
+    private final Paint matte = new Paint();
+    private int guideFrame;
+    public void setFrame(int frame) {
+        guideFrame=frame;
+        invalidate();
+    }
+
+
     private final Paint gridPaint = new Paint();
     private final Paint frameBorderPaint = new Paint();
     private final Paint histBgPaint = new Paint();
@@ -110,7 +117,7 @@ public class HudOverlayView extends View {
 
         textPaint.setColor(Color.WHITE);
         textPaint.setTextSize(13f);
-        textPaint.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        textPaint.setTypeface(UiType.bold);
         textPaint.setAntiAlias(true);
 
         afPaint.setStyle(Paint.Style.STROKE);
@@ -132,7 +139,7 @@ public class HudOverlayView extends View {
 
         countdownPaint.setColor(Color.argb(235, 255, 255, 255));
         countdownPaint.setTextSize(140f);
-        countdownPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        countdownPaint.setTypeface(UiType.bold);
         countdownPaint.setTextAlign(Paint.Align.CENTER);
         countdownPaint.setAntiAlias(true);
         countdownPaint.setShadowLayer(12f, 0f, 4f, Color.BLACK);
@@ -289,14 +296,29 @@ public class HudOverlayView extends View {
             canvas.drawRect(rx, ry, rx + rw, ry + rh, frameBorderPaint);
         }
 
+        // Composition only. Keep the full sensor area for focus and capture.
+        int dx=0,dy=0;
+        if (infoLevel==INFO_PRO && guideFrame!=0) {
+            float aspect=guideFrame==1?1f:guideFrame==2?1.5f:2.39f;
+            dx=Math.max(0,Math.round((rw-rh*aspect)*.5f));
+            dy=Math.max(0,Math.round((rh-rw/aspect)*.5f));
+            matte.setColor(0xaa080c0f);
+            canvas.drawRect(rx,ry,rx+dx,ry+rh,matte);
+            canvas.drawRect(rx+rw-dx,ry,rx+rw,ry+rh,matte);
+            canvas.drawRect(rx,ry,rx+rw,ry+dy,matte);
+            canvas.drawRect(rx,ry+rh-dy,rx+rw,ry+rh,matte);
+            canvas.drawRect(rx+dx,ry+dy,rx+rw-dx,ry+rh-dy,frameBorderPaint);
+        }
+
         // 1. Rule-of-thirds grid (Pro guide)
         if (showsGuide(GUIDE_GRID)) {
-            float x1 = rx + rw / 3f, x2 = rx + 2f * rw / 3f;
-            float y1 = ry + rh / 3f, y2 = ry + 2f * rh / 3f;
-            canvas.drawLine(x1, ry, x1, ry + rh, gridPaint);
-            canvas.drawLine(x2, ry, x2, ry + rh, gridPaint);
-            canvas.drawLine(rx, y1, rx + rw, y1, gridPaint);
-            canvas.drawLine(rx, y2, rx + rw, y2, gridPaint);
+            int l=rx+dx,t=ry+dy,r=rx+rw-dx,b=ry+rh-dy;
+            float x1=l+(r-l)/3f,x2=r-(r-l)/3f;
+            float y1=t+(b-t)/3f,y2=b-(b-t)/3f;
+            canvas.drawLine(x1,t,x1,b,gridPaint);
+            canvas.drawLine(x2,t,x2,b,gridPaint);
+            canvas.drawLine(l,y1,r,y1,gridPaint);
+            canvas.drawLine(l,y2,r,y2,gridPaint);
         }
 
         // 1b. Center mark (Pro guide)
@@ -349,10 +371,10 @@ public class HudOverlayView extends View {
             float hw = 168f, hh = 64f;
             float maxRight = Math.min(rx + rw, w - 134);
             float left = Math.max(rx + 16f, maxRight - hw - 14f);
-            float top = ry + 80f; // below the top status row, never under it
+            float top = Math.max(86f, ry+12f); // below the top status row, never under it
             histRect.set(left, top, left + hw, top + hh);
-            canvas.drawRoundRect(histRect, 14f, 14f, histBgPaint);
-            canvas.drawRoundRect(histRect, 14f, 14f, histBorderPaint);
+            canvas.drawRoundRect(histRect, 6f, 6f, histBgPaint);
+            canvas.drawRoundRect(histRect, 6f, 6f, histBorderPaint);
 
             int maxBin = 1;
             int[] local = new int[64];

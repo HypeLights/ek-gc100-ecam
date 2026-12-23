@@ -385,7 +385,8 @@ API(grade)(JNIEnv *e,jclass cls,jobject bitmap,jintArray config,jintArray seeds,
     jint *cube=0;
     jbyte *noise=0;
     int ok=0;
-    if ((params[2]&255)==8 || (params[2]&255)==9) {
+    // The first eight recipes use fixed-point curves. Later IDs require a cube.
+    if ((params[2]&255)>=8) {
         if (!lut || !tile || (*e)->GetArrayLength(e,lut)!=4913 ||
             (*e)->GetArrayLength(e,tile)!=65536 || params[4]<0 || params[4]>256) return 0;
         if (params[5]) for(int j=518;j<774;j++) if ((unsigned)params[j]>255) return 0;

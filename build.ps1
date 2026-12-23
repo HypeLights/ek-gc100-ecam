@@ -1,7 +1,9 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param([switch]$Studio)
+$ErrorActionPreference = "Stop"
 
 $proj = Split-Path -Parent $MyInvocation.MyCommand.Path
 $sdk = "$env:LOCALAPPDATA\Android\Sdk"
+if ($env:ECAM_SDK) { $sdk = $env:ECAM_SDK }
 $bt = "$sdk\build-tools\36.0.0"
 $androidJar = "$sdk\platforms\android-36\android.jar"
 $jbrHome = "C:\Program Files\Android\Android Studio\jbr"
@@ -17,6 +19,16 @@ $distDir = "$proj\dist"
 if (Test-Path $classesDir) { Remove-Item -Recurse -Force $classesDir }
 if (Test-Path $dexDir) { Remove-Item -Recurse -Force $dexDir }
 New-Item -ItemType Directory -Force -Path $classesDir, $dexDir, $distDir | Out-Null
+
+$manifest = "$proj\src\main\AndroidManifest.xml"
+$name = 'GC100-ECam-v12.0'
+$pass = 'pass:android'
+if ($Studio) {
+    $manifest = "$proj\src\studio\AndroidManifest.xml"
+    $name = 'ECam-Studio-v12.1'
+    $pass = 'env:ECAM_STUDIO_PASS'
+    if (!$env:ECAM_KEYSTORE -or !$env:ECAM_STUDIO_PASS) { throw 'Use tools\Build-Studio.ps1 with the Studio key.' }
+}
 
 # 1. Create debug keystore once (SHA256withRSA for API 16 compatibility)
 $ks = "$proj\debug.keystore"
@@ -48,7 +60,7 @@ if (Test-Path "$proj\src\main\res") {
     if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
     & "$bt\aapt2.exe" link `
         -I $androidJar `
-        --manifest "$proj\src\main\AndroidManifest.xml" `
+        --manifest $manifest `
         --min-sdk-version 16 `
         --target-sdk-version 16 `
         -o $baseApk `
@@ -56,7 +68,7 @@ if (Test-Path "$proj\src\main\res") {
 } else {
     & "$bt\aapt2.exe" link `
         -I $androidJar `
-        --manifest "$proj\src\main\AndroidManifest.xml" `
+        --manifest $manifest `
         --min-sdk-version 16 `
         --target-sdk-version 16 `
         -o $baseApk $rsZip
@@ -77,9 +89,19 @@ if ($LASTEXITCODE -ne 0) { throw "jar cfM failed" }
 & "$bt\d8.bat" --min-api 16 --lib $androidJar --output $dexDir $classesJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
-# 5. Pack classes.dex into APK without META-INF manifest
-& "$jbr\jar.exe" ufM $baseApk -C $dexDir classes.dex
+# 5. Use jar for nested asset paths. This Windows aapt2 emits backslashes.
+& "$jbr\jar.exe" ufM $baseApk -C $dexDir classes.dex -C "$proj\src\main" assets
 if ($LASTEXITCODE -ne 0) { throw "jar ufM failed" }
+
+# Optional personal font for local Studio builds. Package only the named file.
+$gotham = "$HOME\E-Cam-private\fonts\Gotham-Medium.otf"
+if ($Studio -and (Test-Path -LiteralPath $gotham -PathType Leaf)) {
+    $local = "$buildDir\local-assets"
+    New-Item -ItemType Directory -Force -Path "$local\assets\fonts" | Out-Null
+    Copy-Item -LiteralPath $gotham -Destination "$local\assets\fonts" -Force
+    & "$jbr\jar.exe" ufM $baseApk -C $local assets/fonts/Gotham-Medium.otf
+    if ($LASTEXITCODE -ne 0) { throw "Studio font packaging failed" }
+}
 
 # Optional API 16 ARMv7 strip accelerator. No platform-private libraries.
 $zig = "$buildDir\toolchain\ziglang\zig.exe"
@@ -114,12 +136,12 @@ if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 # 7. Sign with v1 (required for Android 4.1.2) + v2
 $releasesDir = "$proj\releases"
 New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
-$outApk = "$distDir\GC100-ECam-v11.3.apk"
-$relApk = "$releasesDir\GC100-ECam-v11.3.apk"
+$outApk = "$distDir\$name.apk"
+$relApk = "$releasesDir\$name.apk"
 & "$bt\apksigner.bat" sign `
     --ks $ks `
-    --ks-pass pass:android `
-    --key-pass pass:android `
+    --ks-pass $pass `
+    --key-pass $pass `
     --min-sdk-version 16 `
     --v1-signing-enabled true `
     --v2-signing-enabled true `

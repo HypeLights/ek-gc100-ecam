@@ -30,7 +30,7 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
     private static final class LookProgram {
         int id;
         int aPos, aTex, uTexMatrix, uTex, uBloom;
-        int uCube, uNoise, uGrainAmp, uBloomStr, uExposure;
+        int uCube, uNoise, uGrainAmp, uBloomStr, uExposure, uProof, uZebra;
     }
 
     private static final String VERT_SHADER =
@@ -80,10 +80,11 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
              + "precision mediump float;\n"
              + "uniform samplerExternalOES sTex;\n"
              + "uniform sampler2D sCube;\nuniform sampler2D sNoise;\n"
-             + "uniform float uExposure;\nuniform float uGrainAmp;\nvarying vec2 vTex;\n"
+             + "uniform float uProof;\nuniform float uZebra;\nuniform float uExposure;\nuniform float uGrainAmp;\nvarying vec2 vTex;\n"
              + (bloom ? "uniform sampler2D sBloom;\nuniform float uBloomStr;\nvarying vec2 vQuad;\n" : "")
              + "void main() {\n"
              + "  vec3 p=clamp(texture2D(sTex,vTex).rgb*uExposure,0.0,1.0)*15.9375;\n"
+             + "  if (uProof > 0.5) { gl_FragColor=vec4(p/15.9375,1.0); return; }\n"
              + "  vec2 uv=(vec2(p.r+floor(p.b)*17.0,p.g)+0.5)/vec2(289.0,17.0);\n"
              + "  vec3 c=mix(texture2D(sCube,uv).rgb,texture2D(sCube,uv+vec2(1.0/17.0,0.0)).rgb,fract(p.b));\n"
              + "  if (uGrainAmp>0.0) {\n"
@@ -94,6 +95,11 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
              + (bloom ? "  if (uBloomStr>0.0) {\n"
              + "    vec3 glow=min(vec3(1.0),texture2D(sBloom,vQuad).rgb*uBloomStr);\n"
              + "    c=1.0-(1.0-c)*(1.0-glow);\n  }\n" : "")
+             + "  if (uZebra>0.5 && fract((gl_FragCoord.x+gl_FragCoord.y)/12.0)<0.42) {\n"
+             + "    float y=dot(c,vec3(0.299,0.587,0.114));\n"
+             + "    if (y>0.96) c=vec3(1.0,0.25,0.07);\n"
+             + "    if (y<0.035) c=vec3(0.12,0.77,1.0);\n"
+             + "  }\n"
              + "  gl_FragColor=vec4(c,1.0);\n}\n";
     }
 
@@ -172,6 +178,41 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
 
     public SurfaceTexture getSurfaceTexture() {
         return surfaceTexture;
+    }
+
+    private volatile boolean zebra;
+    void setZebra(boolean enabled) {
+        if (zebra==enabled) return;
+        zebra=enabled;
+        requestRender();
+    }
+
+    static final int PROOF_W=112, PROOF_H=84;
+    interface ProofListener { void onProof(int[] pixels); }
+    private final java.util.concurrent.atomic.AtomicReference<ProofListener> proof =
+            new java.util.concurrent.atomic.AtomicReference<ProofListener>();
+
+    void requestProof(ProofListener listener) {
+        proof.set(listener);
+        if (listener!=null) requestRender();
+    }
+
+    // One small readback when the strip opens. No full-resolution frame, extra
+    // camera callbacks or disk writes. The normal draw covers this scratch area.
+    private void readProof(LookProgram lp, ProofListener listener) {
+        ByteBuffer buf=ByteBuffer.allocateDirect(PROOF_W*PROOF_H*4);
+        GLES20.glViewport(0,0,PROOF_W,PROOF_H);
+        GLES20.glUniform1f(lp.uProof,1f);
+        drawQuad(lp.aPos,lp.aTex);
+        GLES20.glReadPixels(0,0,PROOF_W,PROOF_H,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,buf);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        GLES20.glViewport(vpX,viewH-vpY-vpH,vpW,vpH);
+        int[] pixels=new int[PROOF_W*PROOF_H];
+        for (int y=PROOF_H-1;y>=0;y--) for(int x=0;x<PROOF_W;x++) {
+            pixels[y*PROOF_W+x]=0xff000000|((buf.get()&255)<<16)|((buf.get()&255)<<8)|(buf.get()&255);
+            buf.get();
+        }
+        listener.onProof(pixels);
     }
 
     public void setFilmLook(int look) {
@@ -268,6 +309,8 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         lp.uNoise=GLES20.glGetUniformLocation(lp.id,"sNoise");
         lp.uTex = GLES20.glGetUniformLocation(lp.id, "sTex");
         lp.uBloom = GLES20.glGetUniformLocation(lp.id, "sBloom");
+        lp.uZebra=GLES20.glGetUniformLocation(lp.id,"uZebra");
+        lp.uProof=GLES20.glGetUniformLocation(lp.id,"uProof");
         lp.uExposure=GLES20.glGetUniformLocation(lp.id,"uExposure");
         lp.uGrainAmp = GLES20.glGetUniformLocation(lp.id, "uGrainAmp");
         lp.uBloomStr = GLES20.glGetUniformLocation(lp.id, "uBloomStr");
@@ -524,9 +567,11 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
 
         if (lp.uCube>=0) bindFilm(lp,lk);
         if (lp.uBloom >= 0) {
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            // Unit 1 holds the grade and unit 2 holds grain. Keep bloom independent.
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bloomTex[0]);
-            GLES20.glUniform1i(lp.uBloom, 1);
+            GLES20.glUniform1i(lp.uBloom, 3);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glUniform1f(lp.uBloomStr, doBloom ? (lk == FilmLooks.LOOK_800T ? 310f/256f : 215f/256f) : 0.0f);
         }
 
@@ -537,6 +582,10 @@ public class CameraGlView extends GLSurfaceView implements GLSurfaceView.Rendere
         GLES20.glUniform1f(lp.uExposure,exposureScale);
         GLES20.glUniform1f(lp.uGrainAmp,amplitude*(FilmCube.uses(lk)?0.0021f:0.0029f));
 
+        ProofListener listener=proof.getAndSet(null);
+        if (listener!=null) readProof(lp,listener);
+        GLES20.glUniform1f(lp.uZebra,zebra ? 1f : 0f);
+        GLES20.glUniform1f(lp.uProof,0f);
         drawQuad(lp.aPos, lp.aTex);
 
         if (updated && waiting!=null && nextFrame.compareAndSet(waiting,null)) post(waiting);

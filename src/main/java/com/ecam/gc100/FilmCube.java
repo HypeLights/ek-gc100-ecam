@@ -1,15 +1,15 @@
 package com.ecam.gc100;
 
 /** Original styling of the camera's already rendered sRGB JPEG.
- * R changes fastest, followed by G, then B. The six LUTs are built on demand.
+ * R changes fastest, followed by G, then B. The LUTs are built on demand.
  * A single channel of periodic correlated grain preserves hue and strip continuity.
  */
 final class FilmCube {
-    static final int CHROME=8, NEG=9, SIZE=17*17*17;
-    private static final int[][] tables=new int[6][];
+    static final int CHROME=8, NEG=9, PETAL=10, DUSK=11, SILVER=12, SIZE=17*17*17;
+    private static final int[][] tables=new int[(SILVER-CHROME+1)*3][];
     static final byte[] noise=grain();
 
-    static boolean uses(int look) { return look==CHROME || look==NEG; }
+    static boolean uses(int look) { return look>=CHROME && look<=SILVER; }
     private static double unit(double v) { return Math.min(1,Math.max(0,v)); }
     private static double ramp(double x) { x=unit(x); return x*x*(3-2*x); }
     private static int rgb(double v) { return (int)(unit(v)*255+0.5); }
@@ -43,6 +43,36 @@ final class FilmCube {
                     + (neg?.014:.010)*light + (neg?.020:.005)*shadow;
             double navy=y+(B-l)*sat - leaf*.054 - blue*.032
                     - (neg?.056:.035)*light + (neg?.038:.044)*shadow;
+            // Independent interpretations of soft portrait, low-contrast cinema
+            // and silver-retention prints. All work on the ISP's rendered RGB.
+            if (look>=PETAL) {
+                boolean petal=look==PETAL, silver=look==SILVER;
+                double contrast=(petal?.26:silver?.83:.14)+(tone-1)*.28;
+                double lift=(petal?.032:silver?.012:.040)+(1-tone)*.010;
+                double roll=(petal?.048:silver?.025:.081)+(1-tone)*.013;
+                y=l+contrast*l*(1-l)*(2*l-1)+lift*(1-l)*(1-l)-roll*shoulder;
+                if (petal) {
+                    // Keep faces luminous and separate pinks from yellow-green.
+                    y+=.038*light*skin;
+                    sat=1.05-.16*skin-.16*shoulder-.12*leaf;
+                    red=y+(R-l)*sat+.025*light+.056*leaf;
+                    green=y+(G-l)*sat+.006*light-.011*shadow;
+                    navy=y+(B-l)*sat+.042*skin-.016*light+.019*shadow;
+                } else if (!silver) {
+                    // Soft green-blue shadows and warm, gently desaturated lights.
+                    sat=.74+.14*skin-.09*shoulder;
+                    red=y+(R-l)*sat-.044*shadow+.042*light;
+                    green=y+(G-l)*sat+.022*shadow+.013*light-.028*leaf;
+                    navy=y+(B-l)*sat+.038*shadow-.048*light-.025*blue;
+                } else {
+                    // Mimic retained silver with dense shadows and cool neutrals.
+                    sat=.47+.09*skin-.17*shoulder-.08*shadow;
+                    y-=.052*chroma;
+                    red=y+(R-l)*sat-.017*shadow;
+                    green=y+(G-l)*sat+.008*shadow;
+                    navy=y+(B-l)*sat+.032*shadow-.014*light;
+                }
+            }
             // Smoothly compress chroma before clipping a saturated channel.
             double peak=Math.max(red,Math.max(green,navy));
             double low=Math.min(red,Math.min(green,navy));

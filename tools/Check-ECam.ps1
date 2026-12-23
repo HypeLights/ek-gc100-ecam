@@ -29,6 +29,7 @@ try {
     Write-Host 'Five host suites passed.'
     if (!$Build) { return }
     $sdk = "$env:LOCALAPPDATA\Android\Sdk"
+    if ($env:ECAM_SDK) { $sdk = $env:ECAM_SDK }
     $bt = "$sdk\build-tools\36.0.0"
     foreach ($file in @("$sdk\platforms\android-36\android.jar","$bt\llvm-rs-cc.exe","$bt\apksigner.bat","$bt\d8.bat","$bt\aapt2.exe","$bt\zipalign.exe",'C:\Program Files\Android\Android Studio\jbr\bin\javac.exe')) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
@@ -44,7 +45,7 @@ try {
     $cert = & keytool.exe '-J-Duser.language=en' -list -v -alias androiddebugkey -keystore $env:ECAM_KEYSTORE -storepass android
     if ($LASTEXITCODE -ne 0 -or (($cert -join '') -replace ':','') -notmatch $expected) { throw 'Wrong signing certificate. See START-HERE.md.' }
     & "$root\build.ps1"
-    $apk = Join-Path $root 'dist\GC100-ECam-v11.3.apk'
+    $apk = Join-Path $root 'dist\GC100-ECam-v12.0.apk'
     $details = & "$bt\apksigner.bat" verify --verbose --min-sdk-version 16 --print-certs $apk
     if ($LASTEXITCODE -ne 0 -or !($details -match 'v1 scheme.*true') -or !($details -match $expected)) { throw 'Signature check failed.' }
     $entries = & jar.exe tf $apk

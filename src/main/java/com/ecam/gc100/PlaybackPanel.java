@@ -15,7 +15,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.ExifInterface;
 import android.media.ThumbnailUtils;
@@ -74,6 +73,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class PlaybackPanel extends android.content.ContextWrapper {
     private final Runnable exit;
     private FrameLayout root;
+    private TextView emptyState;
     private volatile boolean closed;
     private int scanVersion;
     private final long requestedAt;
@@ -87,6 +87,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
 
     PlaybackPanel(Activity owner, Runnable exit, long requestedAt) {
         super(owner);
+        UiType.init(owner);
         this.exit=exit;
         this.requestedAt=requestedAt;
     }
@@ -295,7 +296,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         final int request=++scanVersion;
         gridExec.execute(new Runnable() {
             public void run() {
-                final List<File> files=MediaIndex.scan();
+                final List<File> files=MediaIndex.scan(PlaybackPanel.this);
                 uiHandler.post(new Runnable() {
                     public void run() {
                         if (request!=scanVersion) return;
@@ -412,7 +413,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
     private void loadPhotoList() {
         allPhotos.clear();
         scanVersion++;
-        allPhotos.addAll(MediaIndex.scan());
+        allPhotos.addAll(MediaIndex.scan(this));
         rebuildFilteredPhotos(null);
     }
 
@@ -465,11 +466,30 @@ final class PlaybackPanel extends android.content.ContextWrapper {
 
     private void updateGridTopBarState() {
         if (filterBtn == null) return;
-        String[] fLbls = { "ALL", "★ FAV", "VID" };
+        String[] fLbls = { "All", "★ FAV", "VID" };
         filterBtn.setText(fLbls[gridFilter]);
         filterBtn.setTextColor(gridFilter == 1 ? Color.parseColor("#FFD54F")
                 : (gridFilter == 2 ? Color.parseColor("#4FC3F7") : Color.WHITE));
         boolean inGrid = (gridCols > 1);
+        boolean empty=allPhotos.isEmpty();
+        emptyState.setVisibility(empty?View.VISIBLE:View.GONE);
+        int visibility=empty?View.GONE:View.VISIBLE;
+        counterText.setVisibility(empty?View.INVISIBLE:View.VISIBLE);
+        gridBtn.setVisibility(visibility);
+        wifiBtn.setVisibility(visibility);
+        hudBtn.setVisibility(visibility);
+        deleteBtn.setVisibility(visibility);
+        if(empty) {
+            filterBtn.setVisibility(View.GONE);
+            selectBtn.setVisibility(View.GONE);
+            batchStarBtn.setVisibility(View.GONE);
+            editBtn.setVisibility(View.GONE);
+            starBtn.setVisibility(View.GONE);
+            clipBtn.setVisibility(View.GONE);
+            applyHudVisibility();
+            return;
+        }
+        applyHudVisibility();
         filterBtn.setVisibility(inGrid ? View.VISIBLE : View.GONE);
         selectBtn.setVisibility(inGrid ? View.VISIBLE : View.GONE);
         batchStarBtn.setVisibility((inGrid && selectMode) ? View.VISIBLE : View.GONE);
@@ -481,15 +501,15 @@ final class PlaybackPanel extends android.content.ContextWrapper {
 
         if (selectMode && inGrid) {
             int n = selectedNames.size();
-            selectBtn.setText("DONE");
+            selectBtn.setText("Done");
             selectBtn.setTextColor(Color.parseColor("#69F0AE"));
             batchStarBtn.setText("★ (" + n + ")");
             deleteBtn.setText(confirmDelete ? ("DEL " + n + "?") : ("DEL (" + n + ")"));
             counterText.setText(String.format(Locale.US, "SELECT  %d chosen   (%d shown)", n, photos.size()));
         } else {
-            selectBtn.setText("SELECT");
+            selectBtn.setText("Select");
             selectBtn.setTextColor(Color.WHITE);
-            deleteBtn.setText(confirmDelete ? "CONFIRM?" : "DEL");
+            deleteBtn.setText(confirmDelete ? "Confirm?" : "Delete");
             if (inGrid) {
                 String tag = (gridFilter == 1 ? "★ " : (gridFilter == 2 ? "VID " : ""));
                 counterText.setText(String.format(Locale.US, "%sINDEX %d×%d   (%d)", tag, gridCols, gridCols, photos.size()));
@@ -521,18 +541,22 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         photoView = new PhotoCanvasView(this);
         root.addView(photoView, new FrameLayout.LayoutParams(-1, -1));
 
-        // Top Floating Obsidian Glass Playback Pill Bar
+        emptyState=new TextView(this);
+        emptyState.setText("No photos yet");
+        emptyState.setTypeface(UiType.heading);
+        emptyState.setTextSize(20f);
+        emptyState.setTextColor(0xffcbc9c3);
+        emptyState.setVisibility(View.GONE);
+        root.addView(emptyState,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+
+        // Playback actions
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(14, 10, 14, 10);
-        GradientDrawable topBg = new GradientDrawable();
-        topBg.setColor(Color.argb(214, 14, 17, 23));
-        topBg.setCornerRadius(28);
-        topBg.setStroke(1, Color.argb(55, 255, 255, 255));
-        topBar.setBackgroundDrawable(topBg);
+        topBar.setBackgroundColor(0xda10100f);
 
-        Button backBtn = makeBtn("◀ SHOOT", Color.argb(215, 34, 40, 50));
+        Button backBtn = makeBtn("‹ Camera");
         backBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
@@ -541,41 +565,42 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         counterText = new TextView(this);
         counterText.setTextColor(Color.WHITE);
         counterText.setTextSize(14f);
-        counterText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        counterText.setTypeface(UiType.heading);
+        counterText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         counterText.setSingleLine(true);
         counterText.setPadding(14, 0, 10, 0);
         topBar.addView(counterText, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        editBtn = makeBtn("EDIT", Color.argb(225, 48, 34, 18));
+        editBtn = makeBtn("Edit");
         editBtn.setTextColor(Color.parseColor("#FFD54F"));
         editBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openRedevStudio(); }
         });
-        gridBtn = makeBtn("GRID", Color.argb(215, 34, 40, 50));
+        gridBtn = makeBtn("Grid");
         gridBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { cycleGridMode(); }
         });
-        filterBtn = makeBtn("ALL", Color.argb(215, 34, 40, 50));
+        filterBtn = makeBtn("All");
         filterBtn.setVisibility(View.GONE);
         filterBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { cycleGridFilter(); }
         });
-        selectBtn = makeBtn("SELECT", Color.argb(215, 34, 40, 50));
+        selectBtn = makeBtn("Select");
         selectBtn.setVisibility(View.GONE);
         selectBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { setSelectMode(!selectMode); }
         });
-        batchStarBtn = makeBtn("★ (0)", Color.argb(220, 62, 50, 18));
+        batchStarBtn = makeBtn("★ (0)");
         batchStarBtn.setTextColor(Color.parseColor("#FFD54F"));
         batchStarBtn.setVisibility(View.GONE);
         batchStarBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { handleBatchStar(); }
         });
-        starBtn = makeBtn("☆", Color.argb(215, 34, 40, 50));
+        starBtn = makeBtn("☆");
         starBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleFavorite(); }
         });
-        clipBtn = makeBtn("CLIP", Color.argb(215, 34, 40, 50));
+        clipBtn = makeBtn("Clip");
         clipBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 showClipAlert = !showClipAlert;
@@ -583,16 +608,17 @@ final class PlaybackPanel extends android.content.ContextWrapper {
                 photoView.invalidate();
             }
         });
-        wifiBtn = makeBtn("WI-FI", Color.argb(220, 0, 137, 123));
+        wifiBtn = makeBtn("Wi-Fi");
         wifiBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleWifiDrop(); }
         });
-        hudBtn = makeBtn("HUD", Color.parseColor("#FF6D00"));
-        hudBtn.setTextColor(Color.BLACK);
+        hudBtn = makeBtn("Info");
+        hudBtn.setTextColor(0xffffb578);
         hudBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { cycleHudMode(); }
         });
-        deleteBtn = makeBtn("DEL", Color.argb(215, 165, 34, 34));
+        deleteBtn = makeBtn("Delete");
+        deleteBtn.setTextColor(0xffff907f);
         deleteBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { handleDelete(); }
         });
@@ -612,7 +638,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
 
         FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(-1, -2);
         topLp.gravity = Gravity.TOP;
-        topLp.setMargins(18, 12, 18, 0);
+
         root.addView(topBar, topLp);
 
         // Smooth Right-Edge Tactile Zoom Scroller Rail (1x -> 8x + Grid Out!)
@@ -643,13 +669,13 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         qrTitle.setTextColor(Color.parseColor("#69F0AE"));
         qrTitle.setTextSize(11f);
         qrTitle.setSingleLine(true);
-        qrTitle.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        qrTitle.setTypeface(UiType.heading);
         qrHdr.addView(qrTitle, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView qrHide = new TextView(this);
         qrHide.setText("×");
         qrHide.setTextColor(Color.parseColor("#8C99A8"));
         qrHide.setTextSize(17f);
-        qrHide.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        qrHide.setTypeface(UiType.bold);
         qrHide.setPadding(8, 0, 2, 0);
         qrHide.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { wifiQrCard.setVisibility(View.GONE); }
@@ -673,13 +699,14 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         wifiQrUrlTxt = new TextView(this);
         wifiQrUrlTxt.setTextColor(Color.WHITE);
         wifiQrUrlTxt.setTextSize(11f);
-        wifiQrUrlTxt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        wifiQrUrlTxt.setTypeface(UiType.bold);
         wifiQrUrlTxt.setGravity(Gravity.CENTER);
         wifiQrUrlTxt.setSingleLine(true);
         wifiQrUrlTxt.setPadding(0, 8, 0, 2);
         wifiQrCard.addView(wifiQrUrlTxt, new LinearLayout.LayoutParams(196, -2));
 
         TextView qrSub = new TextView(this);
+        qrSub.setTypeface(UiType.body);
         qrSub.setText("Scan to open gallery");
         qrSub.setTextColor(Color.parseColor("#8C99A8"));
         qrSub.setTextSize(10.5f);
@@ -693,7 +720,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         root.addView(wifiQrCard, qrLp);
 
         // Big Center PLAY VIDEO pill
-        playVideoBtn = makeBtn("▶  PLAY VIDEO", Color.argb(235, 211, 47, 47));
+        playVideoBtn = makeBtn("▶  Play video");
         playVideoBtn.setTextSize(18f);
         playVideoBtn.setPadding(36, 18, 36, 18);
         playVideoBtn.setVisibility(View.GONE);
@@ -725,30 +752,26 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setGravity(Gravity.CENTER_VERTICAL);
         bottomBar.setPadding(22, 11, 22, 11);
-        GradientDrawable botBg = new GradientDrawable();
-        botBg.setColor(Color.argb(210, 14, 17, 23));
-        botBg.setCornerRadius(24);
-        botBg.setStroke(1, Color.argb(55, 255, 255, 255));
-        bottomBar.setBackgroundDrawable(botBg);
+        bottomBar.setBackgroundColor(0xda10100f);
 
         exifText = new TextView(this);
         exifText.setTextColor(Color.parseColor("#ECEFF1"));
         exifText.setTextSize(14f);
-        exifText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        exifText.setTypeface(UiType.body);
         exifText.setSingleLine(true);
         bottomBar.addView(exifText, new LinearLayout.LayoutParams(-1, -2));
         bottomGroup.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
 
         FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(-1, -2);
         botLp.gravity = Gravity.BOTTOM;
-        botLp.setMargins(18, 0, 18, 12);
+
         root.addView(bottomGroup, botLp);
 
         // Fujifilm Re-Develop Studio Drawer (v10.0 — Live Non-Destructive Re-Grade + Leica EXIF Frame!)
         redevPanel = buildRedevStudioPanel();
         FrameLayout.LayoutParams rdLp = new FrameLayout.LayoutParams(-1, -2);
         rdLp.gravity = Gravity.BOTTOM;
-        rdLp.setMargins(18, 0, 18, 12);
+
         root.addView(redevPanel, rdLp);
 
 
@@ -760,11 +783,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(16, 12, 16, 12);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(236, 13, 16, 22));
-        bg.setCornerRadius(24);
-        bg.setStroke(1, Color.argb(85, 255, 140, 0));
-        panel.setBackgroundDrawable(bg);
+        panel.setBackgroundColor(0xfa10100f);
         panel.setVisibility(View.GONE);
         panel.setClickable(true);
 
@@ -774,13 +793,13 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         hdr.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("FUJI RE-DEVELOP");
-        title.setTextColor(Color.parseColor("#FF6D00"));
+        title.setText("Develop");
+        title.setTextColor(Color.parseColor("#FFB578"));
         title.setTextSize(13.5f);
-        title.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        title.setTypeface(UiType.heading);
         hdr.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        redevGrainBtn = makeBtn("GRAIN: OFF", Color.parseColor("#232A36"));
+        redevGrainBtn = makeBtn("GRAIN: OFF");
         redevGrainBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 redevGrain = (redevGrain + 1) % FilmLooks.GRAIN_LABELS.length;
@@ -788,7 +807,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
                 renderRedevPreviewAsync();
             }
         });
-        redevToneBtn = makeBtn("TONE: STD", Color.parseColor("#232A36"));
+        redevToneBtn = makeBtn("TONE: STD");
         redevToneBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 redevTone = (redevTone + 1) % FilmLooks.TONE_LABELS.length;
@@ -796,7 +815,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
                 renderRedevPreviewAsync();
             }
         });
-        redevTintBtn = makeBtn("TINT: NEUT", Color.parseColor("#232A36"));
+        redevTintBtn = makeBtn("TINT: NEUT");
         redevTintBtn.setVisibility(View.GONE);
         redevTintBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -805,7 +824,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
                 renderRedevPreviewAsync();
             }
         });
-        redevFrameBtn = makeBtn("FRAME: NONE", Color.parseColor("#232A36"));
+        redevFrameBtn = makeBtn("FRAME: NONE");
         redevFrameBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 redevFrame = (redevFrame + 1) % FilmLooks.FRAME_LABELS.length;
@@ -813,12 +832,12 @@ final class PlaybackPanel extends android.content.ContextWrapper {
                 renderRedevPreviewAsync();
             }
         });
-        Button cancelBtn = makeBtn("CANCEL", Color.parseColor("#2A313D"));
+        Button cancelBtn = makeBtn("Cancel");
         cancelBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { closeRedevStudio(); }
         });
-        redevSaveBtn = makeBtn("SAVE COPY", Color.parseColor("#FF6D00"));
-        redevSaveBtn.setTextColor(Color.BLACK);
+        redevSaveBtn = makeBtn("Save copy");
+        redevSaveBtn.setTextColor(0xffffb578);
         redevSaveBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { saveRedevCopyAsync(); }
         });
@@ -835,53 +854,30 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         hdrLp.bottomMargin = 10;
         panel.addView(hdr, hdrLp);
 
-        // Row 2: Horizontal 8 Fujifilm film simulation cards
-        int[] accents = {
-                Color.parseColor("#90A4AE"), Color.parseColor("#00E676"),
-                Color.parseColor("#FF7043"), Color.parseColor("#FFB300"),
-                Color.parseColor("#FFAB91"), Color.parseColor("#AB47BC"),
-                Color.parseColor("#ECEFF1"), Color.parseColor("#26C6DA"),
-                Color.parseColor("#97AC84"), Color.parseColor("#E68E64")
-        };
-        String[] subs = {
-                "Original", "Doc Chrome", "Superia", "Amber Bloom",
-                "Soft Reala", "Velvia 50", "Acros B&W+", "800T Halo", "Olive & Slate", "Teal & Amber"
-        };
+        // Follow the same order and selection cue as the viewfinder.
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         redevLookRow = new LinearLayout(this);
         redevLookRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < FilmLooks.LOOK_NAMES.length; i++) {
+        for (int i : FinderControls.FILM_ORDER) {
             final int lk = i;
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setGravity(Gravity.CENTER_HORIZONTAL);
 
             View bar = new View(this);
-            GradientDrawable bd = new GradientDrawable();
-            bd.setColor(accents[i]);
-            bd.setCornerRadii(new float[]{12, 12, 12, 12, 0, 0, 0, 0});
-            bar.setBackgroundDrawable(bd);
-            card.addView(bar, new LinearLayout.LayoutParams(-1, 7));
+            bar.setBackgroundColor(0xffffb578);
+            card.addView(bar, new LinearLayout.LayoutParams(-1, 4));
 
             TextView nm = new TextView(this);
-            nm.setText(FilmLooks.LOOK_NAMES[i]);
+            nm.setText(FilmLooks.DISPLAY_NAMES[i]);
             nm.setTextColor(Color.WHITE);
-            nm.setTextSize(13.5f);
+            nm.setTextSize(10.5f);
             nm.setIncludeFontPadding(false);
-            nm.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+            nm.setTypeface(UiType.heading);
             nm.setSingleLine(true);
-            nm.setPadding(6, 12, 6, 5);
+            nm.setPadding(22, 16, 22, 5);
             card.addView(nm);
-
-            TextView sb = new TextView(this);
-            sb.setText(subs[i]);
-            sb.setTextColor(Color.parseColor("#8C99A8"));
-            sb.setTextSize(11f);
-            sb.setIncludeFontPadding(false);
-            sb.setSingleLine(true);
-            sb.setPadding(6, 0, 6, 10);
-            card.addView(sb);
 
             card.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -892,7 +888,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             });
             redevLookCards[i] = card;
             redevLookTexts[i] = nm;
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(158, 88);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, 70);
             clp.rightMargin = 9;
             redevLookRow.addView(card, clp);
         }
@@ -1122,20 +1118,20 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             photoView.invalidate();
             return;
         }
-        boolean showTop = (hudMode != HUD_HIDDEN);
-        boolean showBot = (hudMode == HUD_FULL) && (gridCols == 1);
-        boolean showZoomRail = (gridCols == 1) && (hudMode == HUD_FULL || (hudMode == HUD_CLEAN && zoomScale > 1.05f));
+        boolean showTop = allPhotos.isEmpty() || hudMode != HUD_HIDDEN;
+        boolean showBot = !photos.isEmpty() && (hudMode == HUD_FULL) && (gridCols == 1);
+        boolean showZoomRail = !photos.isEmpty() && (gridCols == 1) && (hudMode == HUD_FULL || (hudMode == HUD_CLEAN && zoomScale > 1.05f));
 
         topBar.setVisibility(showTop ? View.VISIBLE : View.GONE);
         bottomGroup.setVisibility(showBot ? View.VISIBLE : View.GONE);
         zoomRail.setVisibility(showZoomRail ? View.VISIBLE : View.GONE);
 
         if (hudMode == HUD_FULL) {
-            hudBtn.setText("HUD");
-            hudBtn.setTextColor(Color.BLACK);
+            hudBtn.setText("Info");
+            hudBtn.setTextColor(0xffffb578);
         } else if (hudMode == HUD_CLEAN) {
-            hudBtn.setText("CLEAN");
-            hudBtn.setTextColor(Color.BLACK);
+            hudBtn.setText("Clean");
+            hudBtn.setTextColor(0xffffb578);
         } else {
             hudBtn.setText("OFF");
         }
@@ -1167,7 +1163,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         zoomScale = 1f; panX = 0f; panY = 0f;
         playVideoBtn.setVisibility(View.GONE);
         gridBtn.setText(gridCols + "×" + gridCols);
-        gridBtn.setTextColor(Color.parseColor("#FF6D00"));
+        gridBtn.setTextColor(Color.parseColor("#FFB578"));
         if (hudMode == HUD_HIDDEN) hudMode = HUD_FULL;
         updateGridTopBarState();
         applyHudVisibility();
@@ -1180,7 +1176,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         selectedNames.clear();
         confirmDelete = false;
         gridCols = 1;
-        gridBtn.setText("GRID");
+        gridBtn.setText("Grid");
         gridBtn.setTextColor(Color.WHITE);
         updateGridTopBarState();
         applyHudVisibility();
@@ -1381,7 +1377,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             } catch (Throwable ignored) {}
         }
         redevSaveBtn.setEnabled(true);
-        redevSaveBtn.setText("SAVE COPY");
+        redevSaveBtn.setText("Save copy");
         refreshRedevControls();
         applyHudVisibility();
         redevPanel.setVisibility(View.VISIBLE);
@@ -1408,25 +1404,21 @@ final class PlaybackPanel extends android.content.ContextWrapper {
     }
 
     private void refreshRedevControls() {
-        redevGrainBtn.setText("GRAIN: " + FilmLooks.GRAIN_LABELS[redevGrain]);
-        redevGrainBtn.setTextColor(redevGrain > 0 ? Color.parseColor("#FF6D00") : Color.WHITE);
-        redevToneBtn.setText("TONE: " + FilmLooks.TONE_LABELS[redevTone]);
-        redevToneBtn.setTextColor(redevTone != 1 ? Color.parseColor("#FF6D00") : Color.WHITE);
+        redevGrainBtn.setText("Grain  " + MainActivity.titleCase(FilmLooks.GRAIN_LABELS[redevGrain]));
+        redevGrainBtn.setTextColor(redevGrain > 0 ? Color.parseColor("#FFB578") : Color.WHITE);
+        redevToneBtn.setText("Tone  " + MainActivity.titleCase(FilmLooks.TONE_LABELS[redevTone]));
+        redevToneBtn.setTextColor(redevTone != 1 ? Color.parseColor("#FFB578") : Color.WHITE);
         redevTintBtn.setVisibility(redevLook == FilmLooks.LOOK_ACROS ? View.VISIBLE : View.GONE);
-        redevTintBtn.setText("TINT: " + FilmLooks.BW_TINT_LABELS[redevBwTint]);
+        redevTintBtn.setText("Tint  " + MainActivity.titleCase(FilmLooks.BW_TINT_LABELS[redevBwTint]));
         redevTintBtn.setTextColor(redevBwTint == 1 ? Color.parseColor("#FFD54F")
                 : (redevBwTint == 2 ? Color.parseColor("#4FC3F7") : Color.WHITE));
-        redevFrameBtn.setText("FRAME: " + FilmLooks.FRAME_LABELS[redevFrame]);
+        redevFrameBtn.setText("Frame  " + MainActivity.titleCase(FilmLooks.FRAME_LABELS[redevFrame]));
         redevFrameBtn.setTextColor(redevFrame > 0 ? Color.parseColor("#69F0AE") : Color.WHITE);
 
         for (int i = 0; i < redevLookCards.length; i++) {
             boolean sel = (i == redevLook);
-            GradientDrawable d = new GradientDrawable();
-            d.setColor(sel ? Color.parseColor("#2B1F14") : Color.parseColor("#1D232E"));
-            d.setCornerRadius(12);
-            d.setStroke(sel ? 2 : 1, sel ? Color.parseColor("#FF6D00") : Color.argb(48, 255, 255, 255));
-            redevLookCards[i].setBackgroundDrawable(d);
-            redevLookTexts[i].setTextColor(sel ? Color.parseColor("#FF6D00") : Color.WHITE);
+            redevLookCards[i].getChildAt(0).setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+            redevLookTexts[i].setTextColor(sel ? Color.parseColor("#FFB578") : Color.WHITE);
         }
     }
 
@@ -1493,7 +1485,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         if (!redevMode || redevSaving || photos.isEmpty()) return;
         redevSaving = true;
         redevSaveBtn.setEnabled(false);
-        redevSaveBtn.setText("SAVING...");
+        redevSaveBtn.setText("Saving…");
 
         final File srcFile = photos.get(index);
         final int lk = redevLook, gr = redevGrain, tn = redevTone, bt = redevBwTint, fr = redevFrame;
@@ -1534,7 +1526,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
                             exifText.setText("SAVED COPY -> " + dst.getName());
                         } else {
                             redevSaveBtn.setEnabled(true);
-                            redevSaveBtn.setText("SAVE COPY");
+                            redevSaveBtn.setText("Save copy");
                         }
                     }
                 });
@@ -1635,11 +1627,11 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         }
         if (!confirmDelete) {
             confirmDelete = true;
-            deleteBtn.setText("CONFIRM?");
+            deleteBtn.setText("Confirm?");
             return;
         }
         confirmDelete = false;
-        deleteBtn.setText("DEL");
+        deleteBtn.setText("Delete");
         ++scanVersion;
         File f = photos.remove(index);
         allPhotos.remove(f);
@@ -1676,7 +1668,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         cancelZoomAnim();
         rockerDir = 0;
         confirmDelete = false;
-        deleteBtn.setText("DEL");
+        deleteBtn.setText("Delete");
         zoomScale = 1f; panX = 0f; panY = 0f;
         currentHiResBmp = null;
         currentHiResPath = null;
@@ -2015,7 +2007,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             }
             wifiServer.stop();
             wifiServer = null;
-            wifiBtn.setText("WI-FI");
+            wifiBtn.setText("Wi-Fi");
             wifiQrCard.setVisibility(View.GONE);
             wifiQrImg.setImageBitmap(null);
             if (wifiQrBmp != null && !wifiQrBmp.isRecycled()) {
@@ -2024,12 +2016,12 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             }
             return;
         }
-        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "ECam");
+        File dir = MediaIndex.folder(this);
         wifiServer = new WifiPhotoServer(this, dir, 8080);
         if (wifiServer.start()) {
             String ip = getWifiIp();
             String url = "http://" + ip + ":8080/";
-            wifiBtn.setText("WI-FI ON");
+            wifiBtn.setText("Wi-Fi on");
             if (wifiQrBmp != null && !wifiQrBmp.isRecycled()) wifiQrBmp.recycle();
             wifiQrBmp = QrCodeGen.renderBitmap(url, 5);
             wifiQrImg.setImageBitmap(wifiQrBmp);
@@ -2187,20 +2179,17 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         }
     }
 
-    private Button makeBtn(String txt, int bg) {
+    private Button makeBtn(String txt) {
         final Button b = new Button(this);
+        b.setAllCaps(false);
         b.setText(txt);
         b.setTextColor(Color.WHITE);
-        b.setTextSize(13.5f);
-        b.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
-        b.setPadding(16, 9, 16, 9);
-        b.setMinHeight(0); b.setMinimumHeight(0);
-        b.setMinWidth(0); b.setMinimumWidth(0);
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(bg);
-        d.setCornerRadius(16);
-        d.setStroke(1, Color.argb(65, 255, 255, 255));
-        b.setBackgroundDrawable(d);
+        b.setTextSize(12.5f);
+        b.setTypeface(UiType.body);
+        b.setPadding(14,10,14,10);
+        b.setMinHeight(56); b.setMinimumHeight(56);
+        b.setMinWidth(60); b.setMinimumWidth(60);
+        b.setBackgroundDrawable(null);
         b.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, MotionEvent e) {
                 if (e.getAction() == MotionEvent.ACTION_DOWN) {
@@ -2245,12 +2234,12 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             histBorder.setStyle(Paint.Style.STROKE);
             histBorder.setStrokeWidth(1.5f);
 
-            navFrame.setColor(Color.parseColor("#FF6D00"));
+            navFrame.setColor(Color.parseColor("#FFB578"));
             navFrame.setStyle(Paint.Style.STROKE);
             navFrame.setStrokeWidth(2.5f);
 
             tileBg.setColor(Color.rgb(20, 24, 32));
-            tileSel.setColor(Color.parseColor("#FF6D00"));
+            tileSel.setColor(Color.parseColor("#FFB578"));
             tileSel.setStyle(Paint.Style.STROKE);
             tileSel.setStrokeWidth(4.5f);
             tileBatchSel.setColor(Color.parseColor("#69F0AE"));
@@ -2268,7 +2257,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             badgeBg.setColor(Color.argb(200, 14, 17, 23));
             badgeTxt.setColor(Color.WHITE);
             badgeTxt.setTextSize(15f);
-            badgeTxt.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            badgeTxt.setTypeface(UiType.bold);
         }
 
         @Override
@@ -2469,11 +2458,11 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             pillStroke.setStyle(Paint.Style.STROKE);
             pillStroke.setStrokeWidth(1.5f);
             trackBg.setColor(Color.argb(75, 255, 255, 255));
-            trackFill.setColor(Color.parseColor("#FF6D00"));
+            trackFill.setColor(Color.parseColor("#FFB578"));
             knobPaint.setColor(Color.WHITE);
             txtPaint.setColor(Color.WHITE);
             txtPaint.setTextSize(14f);
-            txtPaint.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            txtPaint.setTypeface(UiType.bold);
             txtPaint.setTextAlign(Paint.Align.CENTER);
         }
 
@@ -2497,7 +2486,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             c.drawCircle(cx, ky, 11f, trackFill);
             c.drawCircle(cx, ky, 5f, knobPaint);
 
-            txtPaint.setColor(zoomScale > 1.05f ? Color.parseColor("#FF6D00") : Color.WHITE);
+            txtPaint.setColor(zoomScale > 1.05f ? Color.parseColor("#FFB578") : Color.WHITE);
             c.drawText(String.format(Locale.US, "%.1f×", zoomScale), cx, 26f, txtPaint);
 
             // Crisp 2x2 vector grid icon at bottom (zero Unicode tofu on Android 4.1.2!)
@@ -2549,7 +2538,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
             super(ctx);
             bg.setColor(Color.argb(185, 14, 17, 23));
             track.setColor(Color.argb(65, 255, 255, 255));
-            fill.setColor(Color.parseColor("#FF6D00"));
+            fill.setColor(Color.parseColor("#FFB578"));
             starDot.setColor(Color.parseColor("#FFD54F"));
         }
 

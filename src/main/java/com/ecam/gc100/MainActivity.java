@@ -17,7 +17,6 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.ThumbnailUtils;
 import android.net.wifi.WifiInfo;
@@ -36,7 +35,6 @@ import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -97,7 +95,7 @@ public class MainActivity extends Activity {
     private static final int MODE_DOUBLE = 3; // Handheld 2X Ghost Double Exposure
     private static final int MODE_SLIT = 4;   // Ultra-fine 60fps Slit-Scan
 
-    private static final String[] MODE_SHORT = {"16MP", "VIDEO", "RAPID", "2X", "SLIT"};
+    private static final String[] MODE_SHORT = {"16 MP", "Video", "Rapid", "Double", "Slit scan"};
 
     private static final int[] PRIME_STEPS = {0, 2, 4, 6, 10, 15};
 
@@ -119,12 +117,14 @@ public class MainActivity extends Activity {
     private static final String[] WB_LABELS = {"AWB", "DAY", "CLD", "3200K", "4500K", "5500K", "7000K"};
     private static final String[] WB_MODES = {"auto", "daylight", "cloudy-daylight", "temperature", "temperature", "temperature", "temperature"};
     private static final int[] WB_KELVINS = {-1, -1, -1, 3200, 4500, 5500, 7000};
-    private static final String[] AF_LABELS = {"CAF", "AF-S", "MACRO", "INF"};
+    private static final String[] AF_LABELS = {"CAF", "AF-S", "Macro", "INF"};
+    private static final String[] AF_NAMES = {"Continuous", "Single", "Macro", "Infinity"};
+    private static final String[] WB_NAMES = {"Auto", "Daylight", "Cloudy", "3200K", "4500K", "5500K", "7000K"};
     private static final int[] TIMER_SECS = {0, 2, 5};
-    private static final String[] STEADY_LABELS = {"AUTO", "ON", "OFF"};
-    private static final String[] XENON_LABELS = {"OFF", "NIGHT", "E-SYNC"};
-    private static final String[] XENON_SUBS = {"Rolling Shutter", "Native TTL Flash", "Rolling Strobe"};
-    private static final String[] FLASH_PWR_LABELS = {"1/4", "1/2", "3/4", "FULL"};
+    private static final String[] STEADY_LABELS = {"Auto", "On", "Off"};
+    private static final String[] XENON_LABELS = {"Off", "Night", "E-sync"};
+    private static final String[] XENON_SUBS = {"Rolling shutter", "Native TTL flash", "Rolling strobe"};
+    private static final String[] FLASH_PWR_LABELS = {"1/4", "1/2", "3/4", "Full"};
 
     // Keep the two extended electronic speeds and expose every native stop.
     private static final int[] LEGACY_TV_HAL={0,46,46,46,43,40,37,34,31,28,25,19,13,7,4,1};
@@ -132,7 +132,7 @@ public class MainActivity extends Activity {
     private static final String[] TV_LABELS=new String[TV_COUNT];
     private static final int[] TV_INDICES=new int[TV_COUNT], TV_ISPD_DENOM=new int[TV_COUNT];
     static {
-        TV_LABELS[0]="AUTO";
+        TV_LABELS[0]="Auto";
         TV_ISPD_DENOM[1]=8000;
         TV_ISPD_DENOM[2]=4000;
         for(int i=1;i<TV_COUNT;i++){
@@ -141,25 +141,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static final String[] FILM_SUBTITLES = {
-            "Clean Std", "Doc Chrome", "Superia Neg", "Amber Bloom", "Soft Reala", "Vivid Slide", "Acros B&W+", "Halation 800T", "Olive & Slate", "Teal & Amber"
-    };
-    private static final int[] FILM_ACCENTS = {
-            Color.parseColor("#90A4AE"), // PROVIA
-            Color.parseColor("#00E676"), // CL.CHROME
-            Color.parseColor("#FF7043"), // CL.NEG
-            Color.parseColor("#FFB300"), // NOST.NEG
-            Color.parseColor("#FFAB91"), // REALA
-            Color.parseColor("#AB47BC"), // VELVIA
-            Color.parseColor("#ECEFF1"), // ACROS
-            Color.parseColor("#26C6DA"), // 800T
-            Color.parseColor("#97AC84"), Color.parseColor("#E68E64")
-    };
-    private static final String[] SHARP_LABELS = {"ORGANIC", "STD", "CRISP"};
+    private static final String[] SHARP_LABELS = {"Organic", "Standard", "Crisp"};
     private static final int[] SHARP_REGS = {1, 3, 5};
-    private static final String[] MIN_TV_LABELS = {"OFF", "1/f AUTO", "1/60", "1/125", "1/250", "1/500"};
-    private static final String[] MIN_TV_SHORT = {"OFF", "1/f", "1/60", "1/125", "1/250", "1/500"};
-    private static final String[] PROGRAMS={"AUTO","Tv","ISO","M"};
+    private static final String[] MIN_TV_LABELS = {"Off", "1/f AUTO", "1/60", "1/125", "1/250", "1/500"};
+    private static final String[] MIN_TV_SHORT = {"Off", "1/f", "1/60", "1/125", "1/250", "1/500"};
+    private static final String[] PROGRAMS={"Auto","Tv","ISO","M"};
     private static final String[] MAX_ISO_LABELS = {"3200", "5000", "H10K", "400", "800", "1600"};
     private static final int[] MAX_ISO_VALS = {3200, 5000, 10000, 400, 800, 1600};
 
@@ -171,18 +157,21 @@ public class MainActivity extends Activity {
     private static final int TRAY_WB = 5;
     private static final int TRAY_FLASH = 6;
     private static final int TRAY_EXPOSURE = 7;
+    private static final int TRAY_FOCUS = 8;
 
     private static final int PIC16_W = 4608, PIC16_H = 3456;
     private static final int PIC4_W = 2304, PIC4_H = 1728;
-    private static final int RIGHT_RAIL_W = 122;
+    private static final int RIGHT_RAIL_W = 112;
+    private static final int WB_PAD_W = 204, WB_INFO_W = 156, TRAY_GAP = 10;
 
-    // Flagship Obsidian & Amber Palette
-    private static final int AMBER = Color.parseColor("#FF6D00");
+    // Warm paper, dark graphite and amber overrides.
+    private static final int AMBER = Color.parseColor("#FFB763");
     private static final int GOLD = Color.parseColor("#FFD54F");
-    private static final int CYAN = Color.parseColor("#4FC3F7");
-    private static final int MINT = Color.parseColor("#69F0AE");
+    private static final int CYAN = Color.parseColor("#B4D6EA");
+    private static final int MINT = Color.parseColor("#92E2C2");
     private static final int CRIMSON = Color.parseColor("#E53935");
-    private static final int SLATE_TXT = Color.parseColor("#8C99A8");
+    private static final int PAPER = Color.parseColor("#F6F2E9");
+    private static final int SLATE_TXT = Color.parseColor("#B1BFBE");
 
     private CameraGlView glView;
     private HudOverlayView hudView;
@@ -192,7 +181,12 @@ public class MainActivity extends Activity {
     // Floating modern top bar (Mode/Film pill + Always-On Flash Pill + optional PRO status chips)
     private LinearLayout topBarRow;
     private LinearLayout topModePill;
-    private View topModeDot;
+    private FinderControls.ZoomRing zoomRing;
+    private final Button[] recipeButtons = new Button[3];
+    private volatile int proofGeneration;
+    private int[] filmSample;
+    private FinderControls.FilmFrame[] filmFrames;
+    private int filmReturnX=-1;
     private TextView topModeTxt, topLookTxt;
     private LinearLayout topFlashPill;
     private FlashBoltView topFlashIcon;
@@ -211,8 +205,12 @@ public class MainActivity extends Activity {
             HudOverlayView.GUIDE_GRID, HudOverlayView.GUIDE_LEVEL, HudOverlayView.GUIDE_HIST,
             HudOverlayView.GUIDE_EV, HudOverlayView.GUIDE_CENTER
     };
-    private static final String[] GUIDE_NAMES = {"GRID", "LEVEL", "HISTOGRAM", "EV SCALE", "CENTER"};
+    private static final String[] GUIDE_NAMES = {"Grid", "Level", "Histogram", "EV scale", "Center"};
     private final Button[] guideBtns = new Button[GUIDE_BITS.length];
+    private static final String[] FRAMES={"Full","1:1","3:2","2.39:1"};
+    private int frameIdx;
+    private boolean zebra;
+    private LinearLayout tileFrame, tileZebra;
     private int proGuides = HudOverlayView.GUIDES_DEFAULT;
     private LevelSensor levelSensor;
     private TextView recBanner;
@@ -274,7 +272,7 @@ public class MainActivity extends Activity {
     private LinearLayout wbShiftPanel;
     private WbShiftGridView wbShiftGrid;
     private TextView wbShiftReadout;
-    private HorizontalScrollView trayScroll;
+    private FinderControls.TrayStrip trayScroll;
     private LinearLayout trayItems;
     private int activeTray = TRAY_NONE;
 
@@ -284,7 +282,7 @@ public class MainActivity extends Activity {
     private FrameLayout shutterBtn;
     private View shutterCore;
     private Button qBtn;
-    private Button infoBtn;
+    private FinderControls.RailKey infoBtn;
 
     // Simplified Modern 2-Page Q Dashboard (with active amber tile glow!)
     private FrameLayout qOverlay;
@@ -299,6 +297,7 @@ public class MainActivity extends Activity {
     // Viewfinder gesture tracking (Swipe-Up for Filmstrip, Double-Tap for Center CAF)
     private float vfDownX = 0f, vfDownY = 0f;
     private long lastVfTapMs = 0L;
+    private float lastVfX, lastVfY;
     // A tap that only dismisses a panel must not also focus or open the filmstrip.
     private boolean vfDismissGesture = false;
 
@@ -452,12 +451,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        UiType.init(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         dimSystemNavBar();
 
-        dcimDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "ECam");
+        dcimDir = MediaIndex.folder(this);
         dcimDir.mkdirs();
 
         loadPrefs();
@@ -543,8 +543,8 @@ public class MainActivity extends Activity {
         flashPowerIdx = clampIdx(sp.getInt("flash_pwr", 3), FLASH_PWR_LABELS.length);
         slitVertical = sp.getBoolean("slit_v", false);
         shutterSound = sp.getBoolean("sound", false);
-        bootLaunch = sp.getBoolean("boot_launch", true);
-        stockCamDisabled = isStockCameraDisabled();
+        bootLaunch = !MediaIndex.studio(this) && sp.getBoolean("boot_launch", true);
+        stockCamDisabled = !MediaIndex.studio(this) && isStockCameraDisabled();
         dr400 = sp.getBoolean("dr400", true);
         sharpMode = clampIdx(sp.getInt("sharp_mode", 0), SHARP_LABELS.length);
         wbShiftAB = Math.max(-6, Math.min(6, sp.getInt("wb_ab", 0)));
@@ -556,6 +556,8 @@ public class MainActivity extends Activity {
         minTvIdx = clampIdx(sp.getInt("min_tv_idx", 1), MIN_TV_LABELS.length);
         maxAutoIsoIdx = clampIdx(sp.getInt("max_iso_idx", 1), MAX_ISO_LABELS.length);
         savedInfoLevel = clampIdx(sp.getInt("info", HudOverlayView.INFO_CLEAN), 3);
+        frameIdx=clampIdx(sp.getInt("frame_guide",0),FRAMES.length);
+        zebra=sp.getBoolean("zebra",false);
         proGuides = sp.getInt("pro_guides", HudOverlayView.GUIDES_DEFAULT) & 31;
     }
 
@@ -624,6 +626,8 @@ public class MainActivity extends Activity {
                 .putInt("max_iso_idx", maxAutoIsoIdx)
                 .putInt("info", hudView != null ? hudView.getInfoLevel() : savedInfoLevel)
                 .putInt("pro_guides", proGuides)
+                .putInt("frame_guide",frameIdx)
+                .putBoolean("zebra",zebra)
                 .apply();
     }
 
@@ -632,7 +636,7 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // FLAGSHIP v7.0 OBSIDIAN GLASS UI
+    // Shooting controls
     // =========================================================================
 
     private void buildUi() {
@@ -642,7 +646,7 @@ public class MainActivity extends Activity {
 
         // 1. Live GPU Film-Look Viewfinder (gallery-aligned left of right rail!)
         glView = new CameraGlView(this);
-        glView.setRightInset(RIGHT_RAIL_W);
+        glView.setRightInset(0);
         glView.setPreviewAspect(currentMode == MODE_PHOTO ? (4f / 3f) : (16f / 9f));
         glView.setSurfaceListener(new CameraGlView.SurfaceListener() {
             @Override
@@ -686,24 +690,26 @@ public class MainActivity extends Activity {
                     float dx = event.getX() - vfDownX;
                     float dy = event.getY() - vfDownY;
                     if (dy < -95f && Math.abs(dy) > Math.abs(dx) * 1.4f) {
-                        // Swipe UP -> instant Live Film Stock Filmstrip!
+                        lastVfTapMs=0;
                         if (hudView.getInfoLevel() != HudOverlayView.INFO_PURE) {
                             openTray(TRAY_FILM);
                         }
                         return true;
                     }
-                    if (Math.hypot(dx, dy) < 28f) {
-                        long now = System.currentTimeMillis();
-                        if (now - lastVfTapMs < 320L) {
-                            // Double-tap -> Reset to Center CAF
-                            lastVfTapMs = 0L;
-                            triggerTouchFocus(0.5f, 0.5f);
-                            showToast("Center AF");
-                        } else {
-                            lastVfTapMs = now;
-                            float[] norm = glView.mapTouchToViewport(event.getX(), event.getY());
-                            triggerTouchFocus(norm[0], norm[1]);
-                        }
+                    if (Math.hypot(dx,dy)>=28f) { lastVfTapMs=0; return true; }
+                    long now = event.getEventTime();
+                    if (lastVfTapMs>0 && now-lastVfTapMs<320L &&
+                            Math.hypot(event.getX()-lastVfX,event.getY()-lastVfY)<60f) {
+                        // Double-tap -> Reset to Center CAF
+                        lastVfTapMs = 0L;
+                        triggerTouchFocus(0.5f, 0.5f);
+                        showToast("Center AF");
+                    } else {
+                        lastVfTapMs = now;
+                        lastVfX=event.getX();
+                        lastVfY=event.getY();
+                        float[] norm = glView.mapTouchToViewport(event.getX(), event.getY());
+                        triggerTouchFocus(norm[0], norm[1]);
                     }
                     return true;
                 }
@@ -712,43 +718,32 @@ public class MainActivity extends Activity {
         });
         root.addView(hudView, new FrameLayout.LayoutParams(-1, -1));
 
-        // 3. Top Floating Row: Mode/Film Pill + Clean PRO Status Chips (zero overlap with top-right histogram!)
+        // Film identification and one-touch shooting controls.
         topBarRow = new LinearLayout(this);
         topBarRow.setOrientation(LinearLayout.HORIZONTAL);
-        topBarRow.setGravity(Gravity.CENTER_VERTICAL);
+        topBarRow.setGravity(Gravity.TOP);
+        topBarRow.setPadding(0,12,0,0);
+        topBarRow.setBackgroundDrawable(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xa6000000,0x58000000,0}));
 
         topModePill = new LinearLayout(this);
         topModePill.setOrientation(LinearLayout.HORIZONTAL);
         topModePill.setGravity(Gravity.CENTER_VERTICAL);
         topModePill.setPadding(20, 0, 22, 0);
-        topModePill.setBackgroundDrawable(makeGlassPill(26, false));
-
-        topModeDot = new View(this);
-        GradientDrawable dotD = new GradientDrawable();
-        dotD.setShape(GradientDrawable.OVAL);
-        dotD.setColor(AMBER);
-        topModeDot.setBackgroundDrawable(dotD);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(9, 9);
-        dotLp.rightMargin = 10;
-        topModePill.addView(topModeDot, dotLp);
 
         topModeTxt = new TextView(this);
-        topModeTxt.setTextColor(AMBER);
-        topModeTxt.setTextSize(15.5f);
-        topModeTxt.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
-        topModePill.addView(topModeTxt);
-
-        TextView sep = new TextView(this);
-        sep.setText("  /  ");
-        sep.setTextColor(Color.argb(95, 255, 255, 255));
-        sep.setTextSize(14f);
-        topModePill.addView(sep);
+        topModeTxt.setTextSize(10f);
+        topModeTxt.setTypeface(UiType.body);
+        topModeTxt.setShadowLayer(4,0,1,Color.BLACK);
 
         topLookTxt = new TextView(this);
         topLookTxt.setTextColor(Color.WHITE);
-        topLookTxt.setTextSize(15.5f);
-        topLookTxt.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        topLookTxt.setTextSize(15f);
+        topLookTxt.setSingleLine(true);
+        topLookTxt.setTypeface(UiType.heading);
+        topLookTxt.setShadowLayer(5,0,1,Color.BLACK);
         topModePill.addView(topLookTxt);
+        topModePill.addView(topModeTxt,marginLp(18,2,0,0));
 
         attachPressFeel(topModePill);
         topModePill.setOnClickListener(new View.OnClickListener() {
@@ -757,14 +752,13 @@ public class MainActivity extends Activity {
         topModePill.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) { toggleQMenu(true); return true; }
         });
-        topBarRow.addView(topModePill, new LinearLayout.LayoutParams(-2, 52));
+        topBarRow.addView(topModePill, new LinearLayout.LayoutParams(-2, 58));
 
         // 1-Tap Main-Screen Flash Pill (always accessible in Clean & Pro HUD; tap=Flash Tray, long-press=quick cycle!)
         topFlashPill = new LinearLayout(this);
         topFlashPill.setOrientation(LinearLayout.HORIZONTAL);
         topFlashPill.setGravity(Gravity.CENTER_VERTICAL);
         topFlashPill.setPadding(14, 0, 16, 0);
-        topFlashPill.setBackgroundDrawable(makeGlassPill(24, false));
 
         topFlashIcon = new FlashBoltView(this);
         LinearLayout.LayoutParams fiLp = new LinearLayout.LayoutParams(22, 24);
@@ -772,10 +766,10 @@ public class MainActivity extends Activity {
         topFlashPill.addView(topFlashIcon, fiLp);
 
         topFlashTxt = new TextView(this);
-        topFlashTxt.setText("OFF");
+        topFlashTxt.setText("Off");
         topFlashTxt.setTextColor(SLATE_TXT);
         topFlashTxt.setTextSize(13.5f);
-        topFlashTxt.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        topFlashTxt.setTypeface(UiType.bold);
         topFlashTxt.setSingleLine(true);
         topFlashPill.addView(topFlashTxt);
 
@@ -790,15 +784,10 @@ public class MainActivity extends Activity {
         flLp.leftMargin = 10;
         topBarRow.addView(topFlashPill, flLp);
 
-        // Self-timer reminder: appears only while a timer is set, so it never surprises you
-        topTimerPill = new TextView(this);
+        // Fixed timer position on the rail.
+        topTimerPill = new FinderControls.RailKey(this,FinderControls.RailKey.TIMER,"Timer");
         topTimerPill.setTextColor(AMBER);
-        topTimerPill.setTextSize(13f);
-        topTimerPill.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
-        topTimerPill.setGravity(Gravity.CENTER);
-        topTimerPill.setSingleLine(true);
-        topTimerPill.setPadding(16, 0, 16, 0);
-        topTimerPill.setBackgroundDrawable(makeGlassPill(24, true));
+
         topTimerPill.setVisibility(View.GONE);
         attachPressFeel(topTimerPill);
         topTimerPill.setOnClickListener(new View.OnClickListener() {
@@ -807,15 +796,12 @@ public class MainActivity extends Activity {
         topTimerPill.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) { timerIdx = 0; savePrefs(); refreshAllUi(); showToast("Self-timer off"); return true; }
         });
-        LinearLayout.LayoutParams tmLp = new LinearLayout.LayoutParams(-2, 52);
-        tmLp.leftMargin = 10;
-        topBarRow.addView(topTimerPill, tmLp);
+
 
         // Pro shortcuts: focus and white balance, one tap away (hold to reset)
         proStatusPill = new LinearLayout(this);
         proStatusPill.setOrientation(LinearLayout.HORIZONTAL);
         proStatusPill.setGravity(Gravity.CENTER_VERTICAL);
-        proStatusPill.setBackgroundDrawable(makeGlassPill(24, false));
 
         proChipAf = makeMiniStatusChip("CAF", MINT);
         proChipAf.setTextSize(13f);
@@ -823,7 +809,7 @@ public class MainActivity extends Activity {
         proChipAf.setGravity(Gravity.CENTER);
         attachPressFeel(proChipAf);
         proChipAf.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { selectAfMode((afModeIdx + 1) % AF_LABELS.length); }
+            @Override public void onClick(View v) { toggleTray(TRAY_FOCUS); }
         });
         proChipAf.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) { selectAfMode(0); return true; }
@@ -851,16 +837,16 @@ public class MainActivity extends Activity {
         psLp.leftMargin = 10;
         topBarRow.addView(proStatusPill, psLp);
 
-        FrameLayout.LayoutParams topRowLp = new FrameLayout.LayoutParams(-2, -2);
+        FrameLayout.LayoutParams topRowLp = new FrameLayout.LayoutParams(-1, 108);
         topRowLp.gravity = Gravity.TOP | Gravity.LEFT;
-        topRowLp.setMargins(52, 16, 0, 0);
+        topRowLp.setMargins(0,0,0,0);
         root.addView(topBarRow, topRowLp);
 
         // 4. Live Video Recording Pill (top center)
         recBanner = new TextView(this);
         recBanner.setTextColor(Color.WHITE);
         recBanner.setTextSize(16f);
-        recBanner.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        recBanner.setTypeface(UiType.bold);
         recBanner.setPadding(24, 9, 24, 9);
         recBanner.setBackgroundDrawable(makeFlatPill(Color.argb(232, 198, 40, 40), 24, Color.argb(145, 255, 255, 255)));
         recBanner.setVisibility(View.GONE);
@@ -873,14 +859,16 @@ public class MainActivity extends Activity {
         // 5. Ephemeral Top Toast (sleek dark hairline pill)
         toastText = new TextView(this);
         toastText.setTextColor(Color.WHITE);
-        toastText.setTextSize(14f);
-        toastText.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        toastText.setTextSize(12f);
+        toastText.setMaxWidth(630);
+        toastText.setGravity(Gravity.CENTER);
+        toastText.setTypeface(UiType.bold);
         toastText.setPadding(22, 9, 22, 9);
         toastText.setBackgroundDrawable(makeGlassPill(20, false));
         toastText.setVisibility(View.GONE);
         FrameLayout.LayoutParams toastLp = new FrameLayout.LayoutParams(-2, -2);
         toastLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        toastLp.topMargin = 76;
+        toastLp.topMargin = 88;
         toastLp.rightMargin = RIGHT_RAIL_W / 2;
         root.addView(toastText, toastLp);
 
@@ -891,20 +879,20 @@ public class MainActivity extends Activity {
         evScaleView = new CanonEvScaleView(this);
         proEvMeterWrap.addView(evScaleView, new FrameLayout.LayoutParams(-1, -1));
 
-        FrameLayout.LayoutParams evmLp = new FrameLayout.LayoutParams(520, 42);
+        FrameLayout.LayoutParams evmLp = new FrameLayout.LayoutParams(382, 44);
         evmLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        evmLp.bottomMargin = 114;
+        evmLp.bottomMargin = 14;
         evmLp.rightMargin = RIGHT_RAIL_W / 2;
         root.addView(proEvMeterWrap, evmLp);
 
-        // 7. Floating Bottom 2-Line Leica/Hasselblad Exposure Dock (88px tall, zero clipping, swipe left/right to scrub EV!)
+        // Exposure controls. Only EV accepts a drag.
         bottomDock = new LinearLayout(this);
         bottomDock.setOrientation(LinearLayout.HORIZONTAL);
         bottomDock.setGravity(Gravity.CENTER_VERTICAL);
-        bottomDock.setPadding(12, 4, 12, 6);
+        bottomDock.setPadding(4, 1, 4, 1);
         bottomDock.setBackgroundDrawable(makeGlassPill(44, false));
 
-        LinearLayout segTv = makeDockTwoLine("SHUTTER", "--", Color.WHITE, 15.5f);
+        LinearLayout segTv = makeReadout("Shutter", "--");
         dockLblTv = (TextView) segTv.getChildAt(0);
         dockValTv = (TextView) segTv.getChildAt(1);
         attachDockControl(segTv, new Runnable() {
@@ -918,7 +906,7 @@ public class MainActivity extends Activity {
             }
         }, false);
 
-        LinearLayout segF = makeDockTwoLine("IRIS", "F2.8", Color.parseColor("#B0BEC5"), 15.0f);
+        LinearLayout segF = makeReadout("IRIS", "f/2.8");
         dockLblFnum = (TextView) segF.getChildAt(0);
         dockValFnum = (TextView) segF.getChildAt(1);
         attachDockControl(segF, new Runnable() {
@@ -927,7 +915,7 @@ public class MainActivity extends Activity {
             @Override public void run() { if (stillControls() && program() != 0) selectProgram(0); }
         }, false);
 
-        LinearLayout segIso = makeDockTwoLine("ISO", "100", Color.WHITE, 15.5f);
+        LinearLayout segIso = makeReadout("ISO", "100");
         dockValIso = (TextView) segIso.getChildAt(1);
         attachDockControl(segIso, new Runnable() {
             @Override public void run() { toggleTray(TRAY_ISO); }
@@ -935,10 +923,10 @@ public class MainActivity extends Activity {
             @Override public void run() { if (isoIdx != 0 && !busy.get()) { selectIso(0); showToast("ISO auto"); } }
         }, false);
 
-        LinearLayout segEv = makeDockTwoLine("EV", "0.0", Color.WHITE, 15.5f);
+        LinearLayout segEv = makeReadout("EV", "0.0");
         dockValEv = (TextView) segEv.getChildAt(1);
         dockLblEv = (TextView) segEv.getChildAt(0);
-        // EV is the only dock control that scrubs: drag sideways, hold to zero
+        // EV scrubs along the rail. Hold to zero.
         attachDockControl(segEv, new Runnable() {
             @Override public void run() { if (isManual()) toggleTray(TRAY_EXPOSURE); else toggleTray(TRAY_EV); }
         }, new Runnable() {
@@ -947,7 +935,7 @@ public class MainActivity extends Activity {
             }
         }, true);
 
-        LinearLayout segMm = makeDockTwoLine("35mm EQ", "23mm", CYAN, 15.5f);
+        LinearLayout segMm = makeReadout("Lens", "23mm");
         dockValFocal = (TextView) segMm.getChildAt(1);
         attachDockControl(segMm, new Runnable() {
             @Override public void run() { jumpNextPrimeFocal(); }
@@ -956,25 +944,27 @@ public class MainActivity extends Activity {
         }, false);
 
         bottomDock.addView(segTv, new LinearLayout.LayoutParams(0, -1, 1.15f));
-        bottomDock.addView(makeDockDivider());
         bottomDock.addView(segF, new LinearLayout.LayoutParams(0, -1, 0.85f));
-        bottomDock.addView(makeDockDivider());
         bottomDock.addView(segIso, new LinearLayout.LayoutParams(0, -1, 1.05f));
-        bottomDock.addView(makeDockDivider());
         bottomDock.addView(segEv, new LinearLayout.LayoutParams(0, -1, 1.0f));
-        bottomDock.addView(makeDockDivider());
         bottomDock.addView(segMm, new LinearLayout.LayoutParams(0, -1, 1.05f));
 
-        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(-1, 88);
+        FrameLayout.LayoutParams dockLp = new FrameLayout.LayoutParams(-1, 76);
         dockLp.gravity = Gravity.BOTTOM;
-        dockLp.setMargins(52, 0, RIGHT_RAIL_W + 26, 16);
+        dockLp.setMargins(26, 0, RIGHT_RAIL_W + 24, 12);
         root.addView(bottomDock, dockLp);
 
         // 8. Animated Slide-Up Tactile Tray (Filmstrip / Precision Scrubbers)
-        bottomTray = new LinearLayout(this);
+        bottomTray = new LinearLayout(this) {
+            // The tray stays on screen for a moment while it slides away.
+            @Override public boolean dispatchTouchEvent(MotionEvent e) {
+                if (activeTray==TRAY_NONE && e.getActionMasked()==MotionEvent.ACTION_DOWN) return true;
+                return super.dispatchTouchEvent(e);
+            }
+        };
         bottomTray.setOrientation(LinearLayout.VERTICAL);
-        bottomTray.setPadding(16, 10, 16, 12);
-        bottomTray.setBackgroundDrawable(makeGlassPill(26, false));
+        bottomTray.setPadding(16, 2, 16, 12);
+        bottomTray.setBackgroundColor(0xfa0d0d0c);
         bottomTray.setVisibility(View.GONE);
         bottomTray.setClickable(true);
 
@@ -982,39 +972,42 @@ public class MainActivity extends Activity {
         trayHdr.setOrientation(LinearLayout.HORIZONTAL);
         trayHdr.setGravity(Gravity.CENTER_VERTICAL);
         trayTitle = new TextView(this);
-        trayTitle.setTextColor(AMBER);
-        trayTitle.setTextSize(13f);
-        trayTitle.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        trayTitle.setTextColor(PAPER);
+
+        trayTitle.setSingleLine(true);
+        trayTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        trayTitle.setTypeface(UiType.heading);
+        trayTitle.setTextSize(15f);
         trayHdr.addView(trayTitle, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        trayBtn1 = makePillButton("GRAIN: OFF", Color.parseColor("#222936"), Color.WHITE, 12f);
+        trayBtn1 = textAction("GRAIN: OFF",Color.WHITE, 12f);
         trayBtn1.setPadding(14, 6, 14, 6);
         trayBtn1.setVisibility(View.GONE);
-        LinearLayout.LayoutParams tb1Lp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams tb1Lp = new LinearLayout.LayoutParams(-2, 62);
         tb1Lp.rightMargin = 8;
         trayHdr.addView(trayBtn1, tb1Lp);
 
-        trayBtn2 = makePillButton("TONE: STD", Color.parseColor("#222936"), Color.WHITE, 12f);
+        trayBtn2 = textAction("TONE: STD",Color.WHITE, 12f);
         trayBtn2.setPadding(14, 6, 14, 6);
         trayBtn2.setVisibility(View.GONE);
-        LinearLayout.LayoutParams tb2Lp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams tb2Lp = new LinearLayout.LayoutParams(-2, 62);
         tb2Lp.rightMargin = 8;
         trayHdr.addView(trayBtn2, tb2Lp);
 
-        trayActionBtn = makePillButton("WB SHIFT ▸", Color.parseColor("#2A2218"), GOLD, 12f);
+        trayActionBtn = textAction("",Color.WHITE, 12f);
         trayActionBtn.setPadding(14, 6, 14, 6);
         trayActionBtn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams taLp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams taLp = new LinearLayout.LayoutParams(-2, 62);
         taLp.rightMargin = 8;
         trayHdr.addView(trayActionBtn, taLp);
 
-        Button trayClose = makePillButton("DONE", Color.parseColor("#252C38"), Color.WHITE, 13f);
+        Button trayClose = textAction("Done",Color.WHITE, 13f);
         trayClose.setPadding(22, 6, 22, 6);
         trayClose.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { closeTray(); }
+            @Override public void onClick(View v) { finishTray(); }
         });
-        trayHdr.addView(trayClose);
-        bottomTray.addView(trayHdr, marginLpFull(4, 0, 2, 8));
+        trayHdr.addView(trayClose, new LinearLayout.LayoutParams(-2, 62));
+        bottomTray.addView(trayHdr, marginLpFull(4, 0, 2, 0));
 
         // Fujifilm 12-bit 2D WB Shift Pad (shown cleanly inside TRAY_WB beside Kelvin stops!)
         wbShiftPanel = new LinearLayout(this);
@@ -1036,30 +1029,31 @@ public class MainActivity extends Activity {
                 applyFujiIspAsync();
             }
         });
-        wbShiftPanel.addView(wbShiftGrid, new LinearLayout.LayoutParams(204, 132));
+        wbShiftPanel.addView(wbShiftGrid, new LinearLayout.LayoutParams(WB_PAD_W, 132));
 
         LinearLayout wbInfoCol = new LinearLayout(this);
         wbInfoCol.setOrientation(LinearLayout.VERTICAL);
-        wbInfoCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        wbInfoCol.setGravity(Gravity.CENTER_VERTICAL);
         wbInfoCol.setPadding(14, 0, 14, 0);
 
         TextView wbLbl = new TextView(this);
-        wbLbl.setText("2D WB SHIFT");
+        wbLbl.setText("WB shift");
         wbLbl.setTextColor(SLATE_TXT);
         wbLbl.setTextSize(10.5f);
-        wbLbl.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        wbLbl.setTypeface(UiType.bold);
         wbInfoCol.addView(wbLbl);
 
         wbShiftReadout = new TextView(this);
         wbShiftReadout.setText("0, 0");
         wbShiftReadout.setTextColor(Color.WHITE);
         wbShiftReadout.setTextSize(15f);
-        wbShiftReadout.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        wbShiftReadout.setPadding(0, 6, 0, 10);
+        wbShiftReadout.setTypeface(UiType.bold);
+        wbShiftReadout.setPadding(0, 4, 0, 0);
         wbInfoCol.addView(wbShiftReadout);
 
-        Button wbResetBtn = makePillButton("RESET 0,0", Color.parseColor("#252C38"), Color.WHITE, 11.5f);
-        wbResetBtn.setPadding(14, 6, 14, 6);
+        Button wbResetBtn = textAction("Reset",Color.WHITE, 11.5f);
+        wbResetBtn.setPadding(0, 0, 0, 0);
+        wbResetBtn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         wbResetBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 wbShiftAB = 0; wbShiftGM = 0;
@@ -1072,15 +1066,15 @@ public class MainActivity extends Activity {
                 showToast("WB shift reset");
             }
         });
-        wbInfoCol.addView(wbResetBtn);
-        wbShiftPanel.addView(wbInfoCol, new LinearLayout.LayoutParams(-2, -2));
+        wbInfoCol.addView(wbResetBtn, new LinearLayout.LayoutParams(-1, 56));
+        wbShiftPanel.addView(wbInfoCol, new LinearLayout.LayoutParams(WB_INFO_W, -2));
 
         LinearLayout trayBody = new LinearLayout(this);
         trayBody.setOrientation(LinearLayout.HORIZONTAL);
         trayBody.setGravity(Gravity.CENTER_VERTICAL);
         trayBody.addView(wbShiftPanel, new LinearLayout.LayoutParams(-2, -2));
 
-        trayScroll = new HorizontalScrollView(this);
+        trayScroll = new FinderControls.TrayStrip(this);
         trayScroll.setHorizontalScrollBarEnabled(false);
         trayItems = new LinearLayout(this);
         trayItems.setOrientation(LinearLayout.HORIZONTAL);
@@ -1091,15 +1085,15 @@ public class MainActivity extends Activity {
 
         FrameLayout.LayoutParams trayLp = new FrameLayout.LayoutParams(-1, -2);
         trayLp.gravity = Gravity.BOTTOM;
-        trayLp.setMargins(44, 0, RIGHT_RAIL_W + 20, 14);
+        trayLp.setMargins(0, 0, RIGHT_RAIL_W, 0);
         root.addView(bottomTray, trayLp);
 
-        // 9. Smooth Translucent-Gradient Right Tactile Rail (122px wide)
+        // Right thumb controls.
         rightRail = new LinearLayout(this);
         rightRail.setOrientation(LinearLayout.VERTICAL);
         rightRail.setGravity(Gravity.CENTER_HORIZONTAL);
-        rightRail.setPadding(14, 10, 14, 18);
-        rightRail.setBackgroundDrawable(makeRightRailGradient());
+        rightRail.setPadding(4, 10, 4, 18);
+        rightRail.setBackgroundColor(currentMode==MODE_PHOTO ? Color.BLACK : 0x79000000);
 
         // Battery: small and out of the frame, at the top of the shutter rail.
         // Tap for details, hold for standby.
@@ -1113,8 +1107,8 @@ public class MainActivity extends Activity {
         railBattTxt = new TextView(this);
         railBattTxt.setText("--%");
         railBattTxt.setTextColor(Color.argb(210, 228, 234, 239));
-        railBattTxt.setTextSize(11.5f);
-        railBattTxt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        railBattTxt.setTextSize(9.5f);
+        railBattTxt.setTypeface(UiType.body);
         railBattTxt.setSingleLine(true);
         railBattRow.addView(railBattTxt);
         railBattRow.setOnClickListener(new View.OnClickListener() {
@@ -1131,23 +1125,29 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(-1, 30);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(-1, 42);
         brLp.bottomMargin = 8;
         rightRail.addView(railBattRow, brLp);
 
         // True BitmapShader Rounded-Squircle Playback Thumbnail (zero square-corner bleed!)
         thumbView = new RoundedThumbView(this);
+        thumbView.setContentDescription("Gallery");
         attachPressFeel(thumbView);
         thumbView.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openPlayback(); }
         });
-        rightRail.addView(thumbView, new LinearLayout.LayoutParams(86, 68));
+        rightRail.addView(thumbView, new LinearLayout.LayoutParams(88, 68));
+        LinearLayout.LayoutParams timerLp = new LinearLayout.LayoutParams(92,66);
+        timerLp.topMargin=22;
+        rightRail.addView(topTimerPill,timerLp);
 
-        rightRail.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
+        rightRail.addView(new View(this), new LinearLayout.LayoutParams(1, 0, .8f));
 
-        // Iconic 90x90px Precision Metallic Dual-Ring Shutter Button (tactile depression on press!)
+        // Optical zoom scale around the shutter.
         shutterBtn = new FrameLayout(this);
-        shutterBtn.setBackgroundDrawable(makeOuterShutterRing());
+        zoomRing = new FinderControls.ZoomRing(this);
+        shutterBtn.addView(zoomRing,new FrameLayout.LayoutParams(-1,-1));
+        shutterBtn.setContentDescription("Shutter");
         shutterCore = new View(this);
         FrameLayout.LayoutParams coreLp = new FrameLayout.LayoutParams(68, 68);
         coreLp.gravity = Gravity.CENTER;
@@ -1156,67 +1156,75 @@ public class MainActivity extends Activity {
         shutterBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { onShutterPressed(); }
         });
-        rightRail.addView(shutterBtn, new LinearLayout.LayoutParams(90, 90));
+        rightRail.addView(shutterBtn, new LinearLayout.LayoutParams(112, 112));
 
         rightRail.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
 
-        // Big Sculpted Q Pill (88x56px, Canon Amber Gradient!)
-        qBtn = makePillButton("Q", AMBER, Color.BLACK, 21f);
-        qBtn.setBackgroundDrawable(makeAmberPill(18));
-        qBtn.setGravity(Gravity.CENTER);
-        qBtn.setIncludeFontPadding(false);
-        qBtn.setSingleLine(true);
-        qBtn.setPadding(0,0,0,4);
+        qBtn = new FinderControls.RailKey(this,FinderControls.RailKey.ADJUST,"Shooting settings");
+        attachPressFeel(qBtn);
         qBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closeTray();
                 toggleQMenu(qOverlay.getVisibility() != View.VISIBLE);
             }
         });
-        rightRail.addView(qBtn, new LinearLayout.LayoutParams(88, 56));
+        rightRail.addView(qBtn, new LinearLayout.LayoutParams(96, 80));
 
         rightRail.addView(new View(this), new LinearLayout.LayoutParams(1, 12));
 
-        // Big Sculpted INFO Toggle (88x48px)
-        infoBtn = makePillButton("INFO", Color.argb(210, 26, 31, 40), Color.WHITE, 13.5f);
+        // Display mode.
+        infoBtn = new FinderControls.RailKey(this,FinderControls.RailKey.DISPLAY,"INFO");
+        attachPressFeel(infoBtn);
         infoBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { cycleInfoScreen(); }
         });
-        rightRail.addView(infoBtn, new LinearLayout.LayoutParams(88, 48));
+        infoBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                closeTray();
+                toggleQMenu(true);
+                qMainPage.setVisibility(View.GONE);
+                qSysPage.setVisibility(View.VISIBLE);
+                return true;
+            }
+        });
+        rightRail.addView(infoBtn, new LinearLayout.LayoutParams(96,80));
 
         FrameLayout.LayoutParams railLp = new FrameLayout.LayoutParams(RIGHT_RAIL_W, -1);
         railLp.gravity = Gravity.RIGHT;
         root.addView(rightRail, railLp);
 
-        // 10. Modern Animated Big-Tile Q Dashboard Overlay
-        qOverlay = buildModernQDashboard();
+        // Shooting drawer.
+        qOverlay = buildShootingDrawer();
         root.addView(qOverlay, new FrameLayout.LayoutParams(-1, -1));
 
-        // 11. Minimal Obsidian Eco-Idle Standby Overlay (pauses preview/GL/gyro to stretch battery!)
+        // Keep feedback legible above the Q panel. A TextView is not touchable.
+        toastText.bringToFront();
+        // Standby.
         ecoSleepOverlay = new FrameLayout(this);
-        ecoSleepOverlay.setBackgroundColor(Color.argb(248, 0, 0, 0));
+        ecoSleepOverlay.setBackgroundColor(Color.BLACK);
         ecoSleepOverlay.setVisibility(View.GONE);
         ecoSleepOverlay.setClickable(true);
         LinearLayout ecoBox = new LinearLayout(this);
         ecoBox.setOrientation(LinearLayout.VERTICAL);
         ecoBox.setGravity(Gravity.CENTER);
         TextView ecoTitle = new TextView(this);
-        ecoTitle.setText("ECO STANDBY");
+        ecoTitle.setText("Standby");
         ecoTitle.setTextColor(Color.argb(170, 105, 240, 174));
         ecoTitle.setTextSize(14f);
-        ecoTitle.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        ecoTitle.setTypeface(UiType.heading);
         ecoTitle.setGravity(Gravity.CENTER);
         ecoBox.addView(ecoTitle);
         ecoSleepPctTxt = new TextView(this);
-        ecoSleepPctTxt.setText("BATTERY 100%");
+        ecoSleepPctTxt.setText("Battery 100%");
         ecoSleepPctTxt.setTextColor(Color.argb(150, 255, 255, 255));
         ecoSleepPctTxt.setTextSize(12.5f);
-        ecoSleepPctTxt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        ecoSleepPctTxt.setTypeface(UiType.bold);
         ecoSleepPctTxt.setGravity(Gravity.CENTER);
         ecoSleepPctTxt.setPadding(0, 8, 0, 12);
         ecoBox.addView(ecoSleepPctTxt);
         TextView ecoHint = new TextView(this);
-        ecoHint.setText("Tap or half-press to wake · Display timeout active");
+        ecoHint.setTypeface(UiType.body);
+        ecoHint.setText("Tap or half-press to wake");
         ecoHint.setTextColor(Color.argb(110, 190, 200, 212));
         ecoHint.setTextSize(12f);
         ecoHint.setGravity(Gravity.CENTER);
@@ -1230,19 +1238,19 @@ public class MainActivity extends Activity {
         setContentView(cameraRoot);
     }
 
-    // --- Flagship 2-Page Modern Q Dashboard ---
+    // Shooting and camera settings drawer.
 
-    private FrameLayout buildModernQDashboard() {
+    private FrameLayout buildShootingDrawer() {
         FrameLayout scrim = new FrameLayout(this);
-        scrim.setBackgroundColor(Color.argb(185, 4, 6, 10));
+        scrim.setBackgroundColor(0x55000000);
         scrim.setVisibility(View.GONE);
         scrim.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); }
         });
 
         qCardWrap = new FrameLayout(this);
-        qCardWrap.setPadding(24, 20, 24, 22);
-        qCardWrap.setBackgroundDrawable(makeGlassPill(28, false));
+        qCardWrap.setPadding(34,20,34,24);
+        qCardWrap.setBackgroundColor(0xff141413);
         qCardWrap.setClickable(true);
 
         // PAGE 1: MAIN SHOOTING CONTROLS
@@ -1253,33 +1261,28 @@ public class MainActivity extends Activity {
         hdr1.setOrientation(LinearLayout.HORIZONTAL);
         hdr1.setGravity(Gravity.CENTER_VERTICAL);
         TextView t1 = new TextView(this);
-        t1.setText("QUICK MENU");
-        t1.setTextColor(AMBER);
-        t1.setTextSize(16.5f);
-        t1.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        t1.setText("Shooting");
+        t1.setTextColor(0xfff6f2e9);
+        t1.setTextSize(22f);
+        t1.setTypeface(UiType.heading);
         hdr1.addView(t1, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView hint1 = new TextView(this);
-        hint1.setText("Amber = changed · Hold a tile to reset");
-        hint1.setTextColor(SLATE_TXT);
-        hint1.setTextSize(11.5f);
-        hint1.setSingleLine(true);
-        hdr1.addView(hint1, marginLp(0, 0, 16, 0));
-        Button done1 = makePillButton("DONE", Color.parseColor("#252C38"), Color.WHITE, 14f);
+        Button done1 = textAction("Done",Color.WHITE, 14f);
         done1.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); }
         });
-        hdr1.addView(done1, new LinearLayout.LayoutParams(112, 48));
-        qMainPage.addView(hdr1, marginLpFull(4, 0, 0, 14));
+        hdr1.addView(done1, new LinearLayout.LayoutParams(112, 64));
+        qMainPage.addView(hdr1, marginLpFull(4, 0, 0, 6));
 
-        // Modern Recessed Segmented Mode Track (16MP | VIDEO | RAPID | 2X | SLIT)
+        // Direct mode selection.
         LinearLayout modeTrack = new LinearLayout(this);
         modeTrack.setOrientation(LinearLayout.HORIZONTAL);
-        modeTrack.setPadding(6, 6, 6, 6);
-        modeTrack.setBackgroundDrawable(makeFlatPill(Color.parseColor("#0B0E13"), 20, Color.argb(38, 255, 255, 255)));
+        modeTrack.setPadding(0,8,0,8);
         for (int i = 0; i < 5; i++) {
             final int idx = i;
-            Button mb = makePillButton(MODE_SHORT[i], Color.TRANSPARENT, Color.WHITE, 14.5f);
+            Button mb = textAction(MODE_SHORT[i],Color.WHITE, 14.5f);
             mb.setSingleLine(true);
+            mb.setTextSize(13f);
+            mb.setPadding(0,0,0,0);
             mb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { switchMode(idx); toggleQMenu(false); }
             });
@@ -1290,10 +1293,10 @@ public class MainActivity extends Activity {
         }
         qMainPage.addView(modeTrack, marginLpFull(0, 0, 0, 16));
 
-        // Row 1: 4 Big Cards -> Live Scrubbers
+        // Exposure and color.
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
-        tileLook = makeBigTile(row1, "FILM LOOK", "STD", true, new View.OnClickListener() {
+        tileLook = setting(row1,"Film","Standard",new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_FILM); }
         });
         qValLook = (TextView) tileLook.getChildAt(1);
@@ -1304,7 +1307,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        tileTv = makeBigTile(row1, "SHUTTER Tv", "AUTO", true, new View.OnClickListener() {
+        tileTv = setting(row1,"Shutter","Auto",new View.OnClickListener() {
             @Override public void onClick(View v) {
                 toggleQMenu(false);
                 if (currentMode == MODE_PHOTO && hiRes16Mp) openTray(TRAY_TV);
@@ -1318,7 +1321,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        tileIso = makeBigTile(row1, "ISO", "AUTO", true, new View.OnClickListener() {
+        tileIso = setting(row1,"ISO","Auto",new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_ISO); }
         });
         qValIso = (TextView) tileIso.getChildAt(1);
@@ -1326,27 +1329,26 @@ public class MainActivity extends Activity {
             @Override public void run() { if (isoIdx != 0 && !busy.get()) { selectIso(0); showToast("ISO auto"); } }
         });
 
-        tileWb = makeBigTile(row1, "WHITE BAL", "AWB", false, new View.OnClickListener() {
+        tileWb = setting(row1,"White balance","AWB",new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_WB); }
         });
         qValWb = (TextView) tileWb.getChildAt(1);
         attachTileReset(tileWb, new Runnable() {
             @Override public void run() { resetWhiteBalance(); }
         });
-        qMainPage.addView(row1, marginLpFull(0, 0, 0, 12));
 
-        // Row 2: 4 Big Cards -> Instant Cycles + System Page
+        // Shooting and setup.
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
-        tileAf = makeBigTile(row2, "FOCUS", "CAF", true, new View.OnClickListener() {
-            @Override public void onClick(View v) { selectAfMode((afModeIdx + 1) % AF_LABELS.length); }
+        tileAf = setting(row2,"Focus","CAF",new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_FOCUS); }
         });
         qValAf = (TextView) tileAf.getChildAt(1);
         attachTileReset(tileAf, new Runnable() {
             @Override public void run() { selectAfMode(0); }
         });
 
-        tileXenon = makeBigTile(row2, "XENON FLASH", "OFF", true, new View.OnClickListener() {
+        tileXenon = setting(row2,"Flash","Off",new View.OnClickListener() {
             @Override public void onClick(View v) { cycleXenonMode(); }
         });
         qValXenon = (TextView) tileXenon.getChildAt(1);
@@ -1354,7 +1356,7 @@ public class MainActivity extends Activity {
             @Override public void run() { if (xenonMode != 0) setXenonMode(0); }
         });
 
-        tileSteady = makeBigTile(row2, "GYRO STEADY", "AUTO", true, new View.OnClickListener() {
+        tileSteady = setting(row2,"Steady shot","Auto",new View.OnClickListener() {
             @Override public void onClick(View v) {
                 steadyMode = (steadyMode + 1) % STEADY_LABELS.length;
                 savePrefs();
@@ -1367,13 +1369,43 @@ public class MainActivity extends Activity {
             @Override public void run() { steadyMode = 0; savePrefs(); refreshAllUi(); showToast("Steady trigger: AUTO"); }
         });
 
-        makeBigTile(row2, "SYSTEM", "MORE ▸", false, new View.OnClickListener() {
+        setting(row2,"Camera settings","›",new View.OnClickListener() {
             @Override public void onClick(View v) {
                 qMainPage.setVisibility(View.GONE);
                 qSysPage.setVisibility(View.VISIBLE);
             }
         });
-        qMainPage.addView(row2, marginLpFull(0, 0, 0, 0));
+        addSettingsColumns(qMainPage,row1,row2);
+
+        LinearLayout recipes=new LinearLayout(this);
+        recipes.setGravity(Gravity.CENTER_VERTICAL);
+        TextView recipeLabel=new TextView(this);
+        recipeLabel.setTypeface(UiType.body);
+        recipeLabel.setText("Recipes\nHold to save");
+        recipeLabel.setTextColor(SLATE_TXT);
+        recipeLabel.setTextSize(10.5f);
+        recipes.addView(recipeLabel,new LinearLayout.LayoutParams(155,-2));
+        for (int i=0;i<recipeButtons.length;i++) {
+            final int slot=i;
+            Button b=textAction("",Color.WHITE,12f);
+            b.setSingleLine(true);
+            b.setPadding(0,0,0,0);
+            b.setTextSize(10.5f);
+            b.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) {
+                    storeRecipe(slot);
+                    return true;
+                }
+            });
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { recallRecipe(slot); }
+            });
+            recipeButtons[i]=b;
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,62,1f);
+            lp.leftMargin=10;
+            recipes.addView(b,lp);
+        }
+        qMainPage.addView(recipes,new LinearLayout.LayoutParams(-1,64));
 
         // PAGE 2: SYSTEM & HARDWARE
         qSysPage = new LinearLayout(this);
@@ -1383,35 +1415,35 @@ public class MainActivity extends Activity {
         LinearLayout hdr2 = new LinearLayout(this);
         hdr2.setOrientation(LinearLayout.HORIZONTAL);
         hdr2.setGravity(Gravity.CENTER_VERTICAL);
-        Button backBtn = makePillButton("◀ BACK", Color.parseColor("#252C38"), Color.WHITE, 14f);
+        Button backBtn = textAction("‹ Back",Color.WHITE, 14f);
         backBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 qSysPage.setVisibility(View.GONE);
                 qMainPage.setVisibility(View.VISIBLE);
             }
         });
-        hdr2.addView(backBtn, new LinearLayout.LayoutParams(120, 48));
+        hdr2.addView(backBtn, new LinearLayout.LayoutParams(120, 64));
         TextView t2 = new TextView(this);
-        t2.setText("   SYSTEM & HARDWARE");
-        t2.setTextColor(AMBER);
-        t2.setTextSize(16.5f);
-        t2.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        t2.setText("  Camera");
+        t2.setTextColor(0xfff6f2e9);
+        t2.setTextSize(22f);
+        t2.setTypeface(UiType.heading);
         hdr2.addView(t2, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button done2 = makePillButton("DONE", Color.parseColor("#252C38"), Color.WHITE, 14f);
+        Button done2 = textAction("Done",Color.WHITE, 14f);
         done2.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleQMenu(false); }
         });
-        hdr2.addView(done2, new LinearLayout.LayoutParams(112, 48));
-        qSysPage.addView(hdr2, marginLpFull(0, 0, 0, 16));
+        hdr2.addView(done2, new LinearLayout.LayoutParams(112, 64));
+        qSysPage.addView(hdr2, marginLpFull(0, 0, 0, 8));
 
         LinearLayout sRow1 = new LinearLayout(this);
         sRow1.setOrientation(LinearLayout.HORIZONTAL);
-        tileRes = makeBigTile(sRow1, "PHOTO ENGINE", "16MP", true, new View.OnClickListener() {
+        tileRes = setting(sRow1,"Resolution","16 MP",new View.OnClickListener() {
             @Override public void onClick(View v) { toggleResolutionEngine(); }
         });
         qValRes = (TextView) tileRes.getChildAt(1);
 
-        tileDr = makeBigTile(sRow1, "DR RANGE", "DR400", true, new View.OnClickListener() {
+        tileDr = setting(sRow1,"Dynamic range","DR400",new View.OnClickListener() {
             @Override public void onClick(View v) {
                 dr400 = !dr400;
                 savePrefs();
@@ -1422,7 +1454,7 @@ public class MainActivity extends Activity {
         });
         qValDr = (TextView) tileDr.getChildAt(1);
 
-        tileSharp = makeBigTile(sRow1, "RENDER SHARP", "ORGANIC", true, new View.OnClickListener() {
+        tileSharp = setting(sRow1,"Sharpness","Organic",new View.OnClickListener() {
             @Override public void onClick(View v) {
                 sharpMode = (sharpMode + 1) % SHARP_LABELS.length;
                 savePrefs();
@@ -1433,20 +1465,19 @@ public class MainActivity extends Activity {
         });
         qValSharp = (TextView) tileSharp.getChildAt(1);
 
-        tileTimer = makeBigTile(sRow1, "SELF-TIMER", "OFF", false, new View.OnClickListener() {
+        tileTimer = setting(sRow1,"Timer","Off",new View.OnClickListener() {
             @Override public void onClick(View v) { cycleTimer(); }
         });
         qValTimer = (TextView) tileTimer.getChildAt(1);
-        qSysPage.addView(sRow1, marginLpFull(0, 0, 0, 12));
 
         LinearLayout sRow2 = new LinearLayout(this);
         sRow2.setOrientation(LinearLayout.HORIZONTAL);
-        tileDefCam = makeBigTile(sRow2, "DEFAULT CAM", "ACTIVE", true, new View.OnClickListener() {
+        tileDefCam = setting(sRow2,"Default camera","Active",new View.OnClickListener() {
             @Override public void onClick(View v) { toggleDefaultCameraRoot(); }
         });
         qValDefCam = (TextView) tileDefCam.getChildAt(1);
 
-        tileBoot = makeBigTile(sRow2, "BOOT LAUNCH", "ON", true, new View.OnClickListener() {
+        tileBoot = setting(sRow2,"Open on boot","On",new View.OnClickListener() {
             @Override public void onClick(View v) {
                 bootLaunch = !bootLaunch;
                 savePrefs();
@@ -1456,12 +1487,26 @@ public class MainActivity extends Activity {
         });
         qValBoot = (TextView) tileBoot.getChildAt(1);
 
-        tileSlit = makeBigTile(sRow2, "SLIT DIR", "HORIZ", true, new View.OnClickListener() {
+        if (MediaIndex.studio(this)) {
+            tileFrame=setting(sRow2,"Frame guide","Full",new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    frameIdx=(frameIdx+1)%FRAMES.length;
+                    changeProTools("Framing guide only · saves the full frame");
+                }
+            });
+            tileZebra=setting(sRow2,"Zebras","Off",new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    zebra=!zebra;
+                    changeProTools(zebra?"Orange for bright areas · blue for deep shadows":"Zebras off");
+                }
+            });
+        }
+        tileSlit = setting(sRow2,"Scan direction","Horizontal",new View.OnClickListener() {
             @Override public void onClick(View v) { slitVertical = !slitVertical; savePrefs(); refreshAllUi(); }
         });
         qValSlit = (TextView) tileSlit.getChildAt(1);
 
-        tileSound = makeBigTile(sRow2, "SHUTTER BEEP", "OFF", false, new View.OnClickListener() {
+        tileSound = setting(sRow2,"Shutter sound","Off",new View.OnClickListener() {
             @Override public void onClick(View v) {
                 shutterSound = !shutterSound;
                 savePrefs();
@@ -1472,24 +1517,29 @@ public class MainActivity extends Activity {
             }
         });
         qValSound = (TextView) tileSound.getChildAt(1);
-        qSysPage.addView(sRow2, marginLpFull(0, 0, 0, 12));
+        if (MediaIndex.studio(this)) {
+            tileDefCam.setVisibility(View.GONE);
+            tileBoot.setVisibility(View.GONE);
+        }
+        addSettingsColumns(qSysPage,sRow1,sRow2);
 
         // Pro display: choose which guides the Pro screen shows (Fujifilm-style custom display)
         LinearLayout gRow = new LinearLayout(this);
         gRow.setOrientation(LinearLayout.HORIZONTAL);
         gRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView gLbl = new TextView(this);
-        gLbl.setText("PRO DISPLAY");
+        gLbl.setText("Pro");
         gLbl.setTextColor(SLATE_TXT);
         gLbl.setTextSize(11f);
-        gLbl.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        gLbl.setTypeface(UiType.bold);
         gLbl.setSingleLine(true);
-        gRow.addView(gLbl, new LinearLayout.LayoutParams(130, -2));
+        gRow.addView(gLbl, new LinearLayout.LayoutParams(80, -2));
         for (int i = 0; i < GUIDE_BITS.length; i++) {
             final int bit = GUIDE_BITS[i];
-            Button gb = makePillButton(GUIDE_NAMES[i], Color.parseColor("#1B2330"), Color.WHITE, 12f);
+            Button gb = textAction(GUIDE_NAMES[i], Color.WHITE, 12f);
             gb.setSingleLine(true);
-            gb.setPadding(6, 4, 6, 4);
+            gb.setPadding(0, 4, 0, 4);
+            gb.setTextSize(11f);
             gb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { toggleGuide(bit); }
             });
@@ -1498,7 +1548,7 @@ public class MainActivity extends Activity {
             if (i < GUIDE_BITS.length - 1) glp.rightMargin = 8;
             gRow.addView(gb, glp);
         }
-        qSysPage.addView(gRow, new LinearLayout.LayoutParams(-1, 46));
+        qSysPage.addView(gRow, new LinearLayout.LayoutParams(-1, 68));
         View gGap = new View(this);
         qSysPage.addView(gGap, new LinearLayout.LayoutParams(1, 12));
 
@@ -1506,13 +1556,13 @@ public class MainActivity extends Activity {
         LinearLayout sRow3 = new LinearLayout(this);
         sRow3.setOrientation(LinearLayout.HORIZONTAL);
         sRow3.setGravity(Gravity.CENTER_VERTICAL);
-        Button adbBtn = makePillButton("WI-FI ADB :5555", Color.parseColor("#1B2330"), CYAN, 13f);
+        Button adbBtn = textAction("Wi-Fi ADB",CYAN, 13f);
         adbBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { enableWifiAdb(); }
         });
         sRow3.addView(adbBtn, marginLp(0, 0, 10, 0));
 
-        Button labBtn = makePillButton("M-9MO HACK LAB ▸", Color.parseColor("#1B2330"), Color.WHITE, 13f);
+        Button labBtn = textAction("Lab",Color.WHITE, 13f);
         labBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 toggleQMenu(false);
@@ -1521,7 +1571,7 @@ public class MainActivity extends Activity {
         });
         sRow3.addView(labBtn, marginLp(0, 0, 10, 0));
 
-        sysEcoBtn = makePillButton("ECO-IDLE: ON", Color.parseColor("#1B2330"), MINT, 13f);
+        sysEcoBtn = textAction("Eco idle on",MINT, 13f);
         sysEcoBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 ecoIdleEnabled = !ecoIdleEnabled;
@@ -1532,72 +1582,134 @@ public class MainActivity extends Activity {
         });
         sRow3.addView(sysEcoBtn, marginLp(0, 0, 10, 0));
 
-        TextView sfBadge = new TextView(this);
-        sfBadge.setText("SUPERFINE+ 0x64");
-        sfBadge.setTextColor(MINT);
-        sfBadge.setTextSize(11.5f);
-        sfBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        sfBadge.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        sRow3.addView(sfBadge, new LinearLayout.LayoutParams(0, -2, 1f));
-        qSysPage.addView(sRow3, new LinearLayout.LayoutParams(-1, 46));
+        qSysPage.addView(sRow3, new LinearLayout.LayoutParams(-1, 72));
 
-        qCardWrap.addView(qMainPage, new FrameLayout.LayoutParams(884, -2));
-        qCardWrap.addView(qSysPage, new FrameLayout.LayoutParams(884, -2));
+        qCardWrap.addView(qMainPage, new FrameLayout.LayoutParams(720, -2, Gravity.CENTER_VERTICAL));
+        qCardWrap.addView(qSysPage, new FrameLayout.LayoutParams(720, -2, Gravity.CENTER_VERTICAL));
 
-        FrameLayout.LayoutParams wrapLp = new FrameLayout.LayoutParams(-2, -2);
-        wrapLp.gravity = Gravity.CENTER;
+        FrameLayout.LayoutParams wrapLp = new FrameLayout.LayoutParams(788,-1,Gravity.RIGHT);
         scrim.addView(qCardWrap, wrapLp);
         return scrim;
     }
 
-    private LinearLayout makeBigTile(LinearLayout row, String title, String value, boolean rightGap, View.OnClickListener click) {
-        LinearLayout tile = new LinearLayout(this);
-        tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setGravity(Gravity.CENTER);
-        tile.setPadding(8, 8, 8, 8);
-        tile.setBackgroundDrawable(makeTileBg(false));
-        attachPressFeel(tile);
-        tile.setOnClickListener(click);
+    private void addSettingsColumns(LinearLayout page,LinearLayout left,LinearLayout right) {
+        LinearLayout columns=new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        right.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+        lp.rightMargin=44;
+        columns.addView(left,lp);
+        columns.addView(right,new LinearLayout.LayoutParams(0,-2,1));
+        page.addView(columns,marginLpFull(0,0,0,20));
+    }
 
-        TextView lbl = new TextView(this);
-        lbl.setText(title);
-        lbl.setTextColor(SLATE_TXT);
-        lbl.setTextSize(11f);
-        lbl.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
-        lbl.setGravity(Gravity.CENTER);
-        lbl.setSingleLine(true);
-        tile.addView(lbl);
-
-        TextView val = new TextView(this);
+    private LinearLayout setting(LinearLayout column,String title,String value,View.OnClickListener click) {
+        LinearLayout line=new LinearLayout(this) {
+            final Paint rule=new Paint();
+            @Override protected void dispatchDraw(Canvas c) {
+                super.dispatchDraw(c);
+                rule.setColor(0x30ffffff);
+                c.drawLine(0,getHeight()-1,getWidth(),getHeight()-1,rule);
+            }
+        };
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        attachPressFeel(line);
+        line.setOnClickListener(click);
+        TextView label=new TextView(this);
+        label.setTypeface(UiType.body);
+        label.setText(title);
+        label.setTextColor(0xffb7b5ae);
+        label.setTextSize(11.5f);
+        label.setSingleLine(true);
+        line.addView(label);
+        TextView val=new TextView(this);
+        val.setTypeface(UiType.body);
         val.setText(value);
+        val.setTextSize(13f);
+        val.setGravity(Gravity.RIGHT);
         val.setTextColor(Color.WHITE);
-        val.setTextSize(15.5f);
-        val.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
-        val.setGravity(Gravity.CENTER);
         val.setSingleLine(true);
-        val.setPadding(0, 5, 0, 0);
-        tile.addView(val);
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 110, 1f);
-        if (rightGap) lp.rightMargin = 12;
-        row.addView(tile, lp);
-        return tile;
+        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        val.setPadding(8,0,0,0);
+        line.addView(val,new LinearLayout.LayoutParams(0,-2,1));
+        column.addView(line,new LinearLayout.LayoutParams(-1,94));
+        return line;
     }
 
     // --- Animated Slide-Up Filmstrip & Precision Dial Trays ---
+
+    static String titleCase(String label) {
+        return label.substring(0,1)+label.substring(1).toLowerCase(Locale.US);
+    }
 
     private void toggleTray(int which) {
         if (activeTray == which) closeTray();
         else openTray(which);
     }
 
+    // Grade a shared thumbnail off both the GL and camera threads. Changing
+    // trays invalidates pending work before another thumbnail can be posted.
+    private void requestFilmProofs() {
+        final int generation=proofGeneration;
+        glView.requestProof(new CameraGlView.ProofListener() {
+            @Override public void onProof(final int[] pixels) {
+                uiHandler.post(new Runnable() {
+                    @Override public void run() {
+                        if (generation!=proofGeneration) return;
+                        filmSample=pixels;
+                        gradeFilmSample();
+                    }
+                });
+            }
+        });
+    }
+
+    private void gradeFilmSample() {
+        if (filmSample==null || filmFrames==null) return;
+        final int[] pixels=filmSample;
+        final FinderControls.FilmFrame[] cards=filmFrames;
+        final int generation=++proofGeneration, tone=toneIdx, tint=bwTint;
+        final boolean grain=grainLevel!=0;
+        procExec.execute(new Runnable() {
+            @Override public void run() {
+                int[] out=new int[pixels.length];
+                for(int i=0;i<cards.length && proofGeneration==generation;i++) {
+                    int[] lut=FilmLooks.previewTable(i,tone,tint,grain,1f);
+                    for(int j=0;j<out.length;j++) {
+                        int p=pixels[j];
+                        out[j]=0xff000000|FilmCube.sample(lut,(p>>16)&255,(p>>8)&255,p&255);
+                    }
+                    final FinderControls.FilmFrame card=cards[i];
+                    final Bitmap bitmap=Bitmap.createBitmap(out,CameraGlView.PROOF_W,
+                            CameraGlView.PROOF_H,Bitmap.Config.RGB_565);
+                    uiHandler.post(new Runnable() {
+                        @Override public void run() {
+                            if (generation==proofGeneration) card.show(bitmap);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void endProofs() {
+        proofGeneration++;
+        filmSample=null;
+        filmFrames=null;
+        glView.requestProof(null);
+    }
+
     private void closeTray() {
         if (activeTray == TRAY_NONE) return;
+        filmReturnX=-1;
+        endProofs();
         activeTray = TRAY_NONE;
+        bottomTray.animate().cancel();
         bottomTray.animate().translationY(48f).alpha(0f).setDuration(140)
                 .setInterpolator(new DecelerateInterpolator())
                 .withEndAction(new Runnable() {
                     @Override public void run() {
+                        if (activeTray!=TRAY_NONE) return;
                         bottomTray.setVisibility(View.GONE);
                         bottomTray.setTranslationY(0f);
                         bottomTray.setAlpha(1f);
@@ -1606,9 +1718,74 @@ public class MainActivity extends Activity {
                 }).start();
     }
 
+    private void configureFilmTools() {
+        trayBtn1.setVisibility(View.VISIBLE);
+        trayBtn1.setText("Grain  " + titleCase(FilmLooks.GRAIN_LABELS[grainLevel]));
+        trayBtn1.setTextColor(grainLevel > 0 ? AMBER : Color.WHITE);
+        trayBtn1.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                grainLevel = (grainLevel + 1) % FilmLooks.GRAIN_LABELS.length;
+                glView.setGrainLevel(grainLevel);
+                savePrefs();
+                refreshAllUi();
+                configureFilmTools();
+                gradeFilmSample();
+            }
+        });
+        trayBtn2.setVisibility(View.VISIBLE);
+        trayBtn2.setText("Tone  " + titleCase(FilmLooks.TONE_LABELS[toneIdx]));
+        trayBtn2.setTextColor(toneIdx != 1 ? AMBER : Color.WHITE);
+        trayBtn2.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                toneIdx = (toneIdx + 1) % FilmLooks.TONE_LABELS.length;
+                glView.setToneIndex(toneIdx);
+                savePrefs();
+                refreshAllUi();
+                applyFujiIspAsync();
+                configureFilmTools();
+                gradeFilmSample();
+            }
+        });
+        trayActionBtn.setVisibility(View.VISIBLE);
+        if (currentLook == FilmLooks.LOOK_ACROS) {
+            trayActionBtn.setText("Tint  " + titleCase(FilmLooks.BW_TINT_LABELS[bwTint]));
+            trayActionBtn.setTextColor(bwTint != 0 ? AMBER : Color.WHITE);
+            trayActionBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    bwTint = (bwTint + 1) % FilmLooks.BW_TINT_LABELS.length;
+                    glView.setBwTint(bwTint);
+                    savePrefs();
+                    refreshAllUi();
+                    configureFilmTools();
+                    gradeFilmSample();
+                }
+            });
+        } else {
+            boolean shifted = wbShiftAB != 0 || wbShiftGM != 0;
+            trayActionBtn.setText("WB  " + WB_NAMES[wbIdx]
+                    + (shifted ? " " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM) : ""));
+            trayActionBtn.setTextColor(shifted || wbIdx != 0 ? AMBER : Color.WHITE);
+            trayActionBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { filmReturnX=trayScroll.getScrollX(); openTray(TRAY_WB); }
+            });
+        }
+    }
+
+    private void finishTray() {
+        if (activeTray==TRAY_WB && filmReturnX>=0) openTray(TRAY_FILM);
+        else closeTray();
+    }
+
     private void openTray(int which) {
         if ((which==TRAY_FLASH || which==TRAY_TV || which==TRAY_EXPOSURE) && !stillControls()) return;
+        lastVfTapMs=0;
         boolean wasHidden = (activeTray == TRAY_NONE);
+        final int restoreX = which==TRAY_FILM ? filmReturnX :
+                which==activeTray ? trayScroll.getScrollX() : -1;
+        if (which!=TRAY_WB) filmReturnX=-1;
+        endProofs();
+        trayScroll.setPitch(0);
+        if (wasHidden) bottomTray.animate().cancel();
         activeTray = which;
         trayItems.removeAllViews();
         bottomDock.setVisibility(View.GONE);
@@ -1620,105 +1797,45 @@ public class MainActivity extends Activity {
         trayBtn2.setVisibility(View.GONE);
         trayActionBtn.setVisibility(View.GONE);
         if (which == TRAY_FILM) {
-            trayBtn1.setVisibility(View.VISIBLE);
-            trayBtn1.setText("GRAIN: " + FilmLooks.GRAIN_LABELS[grainLevel]);
-            trayBtn1.setTextColor(grainLevel > 0 ? AMBER : Color.WHITE);
-            trayBtn1.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    grainLevel = (grainLevel + 1) % FilmLooks.GRAIN_LABELS.length;
-                    glView.setGrainLevel(grainLevel);
-                    savePrefs();
-                    refreshAllUi();
-                    openTray(TRAY_FILM);
-                    showToast("Grain: " + FilmLooks.GRAIN_LABELS[grainLevel]);
-                }
-            });
-            trayBtn2.setVisibility(View.VISIBLE);
-            trayBtn2.setText("TONE: " + FilmLooks.TONE_LABELS[toneIdx]);
-            trayBtn2.setTextColor(toneIdx != 1 ? AMBER : Color.WHITE);
-            trayBtn2.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    toneIdx = (toneIdx + 1) % FilmLooks.TONE_LABELS.length;
-                    glView.setToneIndex(toneIdx);
-                    savePrefs();
-                    refreshAllUi();
-                    applyFujiIspAsync();
-                    openTray(TRAY_FILM);
-                    showToast("Tone: " + FilmLooks.TONE_LABELS[toneIdx]);
-                }
-            });
-            trayActionBtn.setVisibility(View.VISIBLE);
-            if (currentLook == FilmLooks.LOOK_ACROS) {
-                trayActionBtn.setText("TINT: " + FilmLooks.BW_TINT_LABELS[bwTint]);
-                trayActionBtn.setTextColor(bwTint == 1 ? GOLD : (bwTint == 2 ? CYAN : Color.WHITE));
-                trayActionBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        bwTint = (bwTint + 1) % FilmLooks.BW_TINT_LABELS.length;
-                        glView.setBwTint(bwTint);
-                        savePrefs();
-                        refreshAllUi();
-                        openTray(TRAY_FILM);
-                        showToast("ACROS tint: " + FilmLooks.BW_TINT_LABELS[bwTint]);
-                    }
-                });
-            } else {
-                trayActionBtn.setText("WB SHIFT ▸");
-                trayActionBtn.setTextColor(GOLD);
-                trayActionBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) { openTray(TRAY_WB); }
-                });
-            }
-            trayTitle.setText("FILM RECIPES");
-            // Stable IDs keep previously stored looks intact.
-            int[] order={0,FilmCube.CHROME,FilmCube.NEG,1,2,3,4,5,6,7};
+            trayTitle.setText("Film");
+            configureFilmTools();
+            int[] order=FinderControls.FILM_ORDER;
+            filmFrames=new FinderControls.FilmFrame[order.length];
+            final int cardW=fitTray(160);
             for (int pos=0;pos<order.length;pos++) {
-                int i=order[pos];
-                if (i==currentLook) activeIdx=pos;
-                final int idx = i;
-                boolean sel = (i == currentLook);
-                LinearLayout card = new LinearLayout(this);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setGravity(Gravity.CENTER_HORIZONTAL);
-                card.setBackgroundDrawable(makeTileBg(sel));
-
-                View bar = new View(this);
-                GradientDrawable bd = new GradientDrawable();
-                bd.setColor(FILM_ACCENTS[i]);
-                bd.setCornerRadii(new float[]{16, 16, 16, 16, 0, 0, 0, 0});
-                bar.setBackgroundDrawable(bd);
-                card.addView(bar, new LinearLayout.LayoutParams(-1, 8));
-
-                TextView name = new TextView(this);
-                name.setText(FilmLooks.LOOK_NAMES[i]);
-                name.setTextColor(sel ? AMBER : Color.WHITE);
-                name.setTextSize(13.5f);
-                name.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
-                name.setSingleLine(true);
-                name.setPadding(6, 10, 6, 2);
-                card.addView(name);
-
-                TextView sub = new TextView(this);
-                sub.setText(FILM_SUBTITLES[i]);
-                sub.setTextColor(SLATE_TXT);
-                sub.setTextSize(11f);
-                sub.setSingleLine(true);
-                sub.setPadding(6, 0, 6, 8);
-                card.addView(sub);
-
+                final int idx=order[pos];
+                if (idx==currentLook) activeIdx=pos;
+                FinderControls.FilmFrame card=new FinderControls.FilmFrame(this,idx,
+                        idx==currentLook);
+                filmFrames[idx]=card;
                 attachPressFeel(card);
                 card.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
+                        if (busy.get() || filmFrames==null) return;
+                        if (idx==currentLook) { closeTray(); return; }
+                        filmFrames[currentLook].setSelected(false);
                         selectFilmLook(idx);
-                        openTray(TRAY_FILM);
+                        filmFrames[idx].setSelected(true);
+                        configureFilmTools();
                     }
                 });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(160, 100);
-                lp.rightMargin = 10;
-                trayItems.addView(card, lp);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(cardW,cardW*3/4+40);
+                lp.rightMargin=TRAY_GAP;
+                trayItems.addView(card,lp);
+            }
+            requestFilmProofs();
+        } else if (which==TRAY_FOCUS) {
+            trayTitle.setText("Focus");
+            activeIdx=afModeIdx;
+            for (int i=0;i<AF_LABELS.length;i++) {
+                final int idx=i;
+                addDialStopCard(AF_NAMES[i],i==afModeIdx,226,new View.OnClickListener() {
+                    @Override public void onClick(View v) { selectAfMode(idx); closeTray(); }
+                });
             }
         } else if (which == TRAY_EXPOSURE) {
-            trayTitle.setText("EXPOSURE   /   APERTURE FIXED WIDE OPEN");
-            String[] labels={"AUTO","SHUTTER","ISO LOCK","MANUAL"};
+            trayTitle.setText("Exposure");
+            String[] labels={"Auto","Shutter","ISO lock","Manual"};
             for(int i=0;i<4;i++){
                 final int index=i;
                 addDialStopCard(labels[i],program()==i,228,new View.OnClickListener(){
@@ -1727,51 +1844,51 @@ public class MainActivity extends Activity {
             }
         } else if (which == TRAY_TV) {
             configureAutoIsoFloorHeaderButtons(TRAY_TV);
-            trayTitle.setText(PROGRAMS[program()]+"  /  SHUTTER");
+            trayTitle.setText("Shutter");
             activeIdx = tvIdx;
             for (int i = 0; i < TV_LABELS.length; i++) {
                 final int idx = i;
-                addDialStopCard(TV_LABELS[i], i == tvIdx, 118, new View.OnClickListener() {
+                addDialStopCard(TV_LABELS[i], i == tvIdx, fitTray(118), new View.OnClickListener() {
                     @Override public void onClick(View v) { selectShutterSpeed(idx); openTray(TRAY_TV); }
                 });
             }
         } else if (which == TRAY_ISO) {
             configureAutoIsoFloorHeaderButtons(TRAY_ISO);
-            trayTitle.setText(stillControls()?PROGRAMS[program()]+"  /  ISO":"ISO");
+            trayTitle.setText("ISO");
             activeIdx = isoIdx;
             for (int i = 0; i < (stillControls()?ISO_VALS.length:8); i++) {
                 final int idx = i;
-                addDialStopCard(ISO_VALS[i].toUpperCase(Locale.US), i == isoIdx, 120, new View.OnClickListener() {
+                addDialStopCard(ISO_VALS[i].toUpperCase(Locale.US), i == isoIdx, fitTray(118), new View.OnClickListener() {
                     @Override public void onClick(View v) { selectIso(idx); openTray(TRAY_ISO); }
                 });
             }
         } else if (which == TRAY_EV) {
-            trayTitle.setText("EXPOSURE COMPENSATION  (EV)");
+            trayTitle.setText("Exposure compensation");
             activeIdx = currentEv + 6;
             for (int e = -6; e <= 6; e++) {
                 final int val = e;
                 String lbl = (e == 0) ? "0.0" : String.format(Locale.US, "%+.1f", e / 3f);
-                addDialStopCard(lbl, e == currentEv, 108, new View.OnClickListener() {
+                addDialStopCard(lbl, e == currentEv, fitTray(108), new View.OnClickListener() {
                     @Override public void onClick(View v) { setEv(val); openTray(TRAY_EV); }
                 });
             }
         } else if (which == TRAY_WB) {
-            trayTitle.setText("WHITE BALANCE + 12-BIT 2D WB SHIFT  (DRAG PAD)");
+            trayTitle.setText("White balance");
             wbShiftGrid.setShift(wbShiftAB, wbShiftGM);
             wbShiftReadout.setText(WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
             wbShiftReadout.setTextColor((wbShiftAB == 0 && wbShiftGM == 0) ? Color.WHITE : AMBER);
             activeIdx = wbIdx;
             for (int i = 0; i < WB_LABELS.length; i++) {
                 final int idx = i;
-                addDialStopCard(WB_LABELS[i], i == wbIdx, 114, new View.OnClickListener() {
+                addDialStopCard(WB_NAMES[i], i == wbIdx, fitTray(116), new View.OnClickListener() {
                     @Override public void onClick(View v) { selectWb(idx); openTray(TRAY_WB); }
                 });
             }
         } else if (which == TRAY_FLASH) {
-            trayTitle.setText("XENON FLASH CONTROL");
+            trayTitle.setText("Flash");
             trayBtn1.setVisibility(View.VISIBLE);
-            trayBtn1.setText("POWER: " + FLASH_PWR_LABELS[flashPowerIdx]);
-            trayBtn1.setTextColor(AMBER);
+            trayBtn1.setText("Power  " + FLASH_PWR_LABELS[flashPowerIdx]);
+            trayBtn1.setTextColor(flashPowerIdx!=3?AMBER:Color.WHITE);
             trayBtn1.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     flashPowerIdx = (flashPowerIdx + 1) % FLASH_PWR_LABELS.length;
@@ -1782,7 +1899,7 @@ public class MainActivity extends Activity {
                 }
             });
             trayBtn2.setVisibility(View.VISIBLE);
-            trayBtn2.setText("CHECKING FLASH...");
+            trayBtn2.setText("Checking…");
             trayBtn2.setTextColor(SLATE_TXT);
             trayBtn2.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { openTray(TRAY_FLASH); }
@@ -1796,13 +1913,13 @@ public class MainActivity extends Activity {
                         @Override public void run() {
                             if (activeTray != TRAY_FLASH) return;
                             if (pop <= 0) {
-                                trayBtn2.setText("POP UP FLASH ↑");
+                                trayBtn2.setText("Raise flash");
                                 trayBtn2.setTextColor(GOLD);
                             } else if (chg > 0) {
-                                trayBtn2.setText("FLASH CHARGED ✓");
+                                trayBtn2.setText("Ready");
                                 trayBtn2.setTextColor(MINT);
                             } else {
-                                trayBtn2.setText("CHARGING...");
+                                trayBtn2.setText("Charging…");
                                 trayBtn2.setTextColor(CYAN);
                             }
                         }
@@ -1816,15 +1933,16 @@ public class MainActivity extends Activity {
                 LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setGravity(Gravity.CENTER);
-                card.setBackgroundDrawable(makeTileBg(sel));
+
                 TextView name = new TextView(this);
                 name.setText(XENON_LABELS[i]);
                 name.setTextColor(sel ? AMBER : Color.WHITE);
                 name.setTextSize(15.5f);
-                name.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+                name.setTypeface(UiType.bold);
                 name.setSingleLine(true);
                 card.addView(name);
                 TextView sub = new TextView(this);
+                sub.setTypeface(UiType.body);
                 sub.setText(XENON_SUBS[i]);
                 sub.setTextColor(SLATE_TXT);
                 sub.setTextSize(11.5f);
@@ -1844,6 +1962,8 @@ public class MainActivity extends Activity {
             }
         }
 
+        View lastCard=trayItems.getChildAt(trayItems.getChildCount()-1);
+        ((LinearLayout.LayoutParams)lastCard.getLayoutParams()).rightMargin=0;
         if (wasHidden) {
             bottomTray.setVisibility(View.VISIBLE);
             bottomTray.setTranslationY(44f);
@@ -1854,10 +1974,29 @@ public class MainActivity extends Activity {
             bottomTray.setVisibility(View.VISIBLE);
         }
 
-        final int scrollTarget = Math.max(0, activeIdx * (which==TRAY_FILM?170:which==TRAY_TV?128:which==TRAY_ISO?130:124) - 320);
+        final int selectedIndex=activeIdx;
+        final int tray=which;
         trayScroll.post(new Runnable() {
-            @Override public void run() { trayScroll.smoothScrollTo(scrollTarget, 0); }
+            @Override public void run() {
+                if (activeTray!=tray) return;
+                if (restoreX>=0) { trayScroll.scrollTo(restoreX,0); return; }
+                View item=trayItems.getChildAt(selectedIndex);
+                if (item==null) return;
+                int target=Math.max(0,item.getLeft()+(item.getWidth()-trayScroll.getWidth())/2);
+                trayScroll.scrollTo(trayScroll.snap(target),0);
+            }
         });
+    }
+
+    /** Widens cards so the strip always shows whole ones, and snaps scrolling to them. */
+    private int fitTray(int minWidth) {
+        int screen=shootingControls.getWidth();
+        if (screen==0) screen=getResources().getDisplayMetrics().widthPixels;
+        int room=screen-RIGHT_RAIL_W-bottomTray.getPaddingLeft()-bottomTray.getPaddingRight();
+        if (activeTray==TRAY_WB) room-=WB_PAD_W+WB_INFO_W;
+        int pitch=(room+TRAY_GAP)/Math.max(1,(room+TRAY_GAP)/(minWidth+TRAY_GAP));
+        trayScroll.setPitch(pitch);
+        return pitch-TRAY_GAP;
     }
 
     /** Precision dial-stop card with etched mechanical tick marks along its bottom rim! */
@@ -1865,15 +2004,14 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
-        card.setBackgroundDrawable(active ? makeAmberPill(18) : makeTileBg(false));
         attachPressFeel(card);
         card.setOnClickListener(click);
 
         TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(active ? Color.BLACK : Color.WHITE);
+        tv.setText("AUTO".equals(text)?"Auto":text);
+        tv.setTextColor(active ? AMBER : Color.WHITE);
         tv.setTextSize(widthPx>200?13.5f:15.5f);
-        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setTypeface(active ? UiType.bold : UiType.body);
         tv.setSingleLine(true);
         tv.setGravity(Gravity.CENTER);
         card.addView(tv, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -1882,20 +2020,20 @@ public class MainActivity extends Activity {
         View tick = new View(this);
         GradientDrawable td = new GradientDrawable();
         td.setCornerRadius(3);
-        td.setColor(active ? Color.argb(180, 0, 0, 0) : Color.argb(70, 255, 255, 255));
+        td.setColor(active ? AMBER : 0x66ffffff);
         tick.setBackgroundDrawable(td);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(active ? 28 : 14, 4);
         tlp.bottomMargin = 8;
         card.addView(tick, tlp);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(widthPx, 82);
-        lp.rightMargin = 10;
+        lp.rightMargin = TRAY_GAP;
         trayItems.addView(card, lp);
     }
 
     // --- Modern Tactile UI Primitives ---
 
-    private LinearLayout makeDockTwoLine(String label, String value, int valColor, float valSp) {
+    private LinearLayout makeReadout(String label, String value) {
         LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.VERTICAL);
         seg.setGravity(Gravity.CENTER);
@@ -1904,19 +2042,19 @@ public class MainActivity extends Activity {
         TextView lbl = new TextView(this);
         lbl.setText(label);
         lbl.setTextColor(SLATE_TXT);
-        lbl.setTextSize(9.0f);
+        lbl.setTextSize(9.5f);
         lbl.setIncludeFontPadding(false);
-        lbl.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        lbl.setTypeface(UiType.body);
         lbl.setGravity(Gravity.CENTER);
         lbl.setSingleLine(true);
         seg.addView(lbl);
 
         TextView val = new TextView(this);
         val.setText(value);
-        val.setTextColor(valColor);
-        val.setTextSize(valSp);
+        val.setTextColor(Color.WHITE);
+        val.setTextSize(14f);
         val.setIncludeFontPadding(false);
-        val.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        val.setTypeface(UiType.body);
         val.setGravity(Gravity.CENTER);
         val.setSingleLine(true);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, -2);
@@ -1927,7 +2065,7 @@ public class MainActivity extends Activity {
 
     /**
      * Dock segment touch: tap opens its control, hold resets it to auto, and only
-     * the EV segment scrubs exposure when dragged sideways (no accidental EV
+     * the EV segment scrubs exposure along the rail (no accidental EV
      * changes from brushing the shutter or ISO readouts).
      */
     private void attachDockControl(final View v, final Runnable onTap, final Runnable onHold, final boolean scrubEv) {
@@ -1954,9 +2092,12 @@ public class MainActivity extends Activity {
                     float dx = e.getRawX() - dockSwipeDownX;
                     float dy = e.getRawY() - dockSwipeDownY;
                     if (Math.hypot(dx, dy) > 18f) uiHandler.removeCallbacks(holdTask);
-                    if (scrubEv && !dockHeld && Math.abs(dx) > 28f) {
+                    // The side readout is close to the left bezel. Slide up/down
+                    // there for the full range, left/right on the wide layout.
+                    float travel = currentMode==MODE_PHOTO ? -dy : dx;
+                    if (scrubEv && !dockHeld && Math.abs(travel) > 28f) {
                         dockSwiped = true;
-                        int nextEv = Math.max(-6, Math.min(6, dockSwipeStartEv + Math.round(dx / 42f)));
+                        int nextEv = Math.max(-6, Math.min(6, dockSwipeStartEv + Math.round(travel / 32f)));
                         if (nextEv != currentEv) setEv(nextEv);
                     }
                     return true;
@@ -1997,6 +2138,17 @@ public class MainActivity extends Activity {
         refreshAllUi();
         int ts = TIMER_SECS[timerIdx];
         showToast(ts == 0 ? "Self-timer off" : ("Self-timer " + ts + " s"));
+    }
+
+    private void changeProTools(String hint) {
+        if (hudView.getInfoLevel()!=HudOverlayView.INFO_PRO) {
+            hudView.setInfoLevel(HudOverlayView.INFO_PRO);
+            syncPreviewFeed();
+        }
+        savePrefs();
+        applyInfoScreenLayout();
+        refreshAllUi();
+        showToast(hint);
     }
 
     private void toggleGuide(int bit) {
@@ -2051,35 +2203,29 @@ public class MainActivity extends Activity {
         });
     }
 
-    private View makeDockDivider() {
-        View v = new View(this);
-        v.setBackgroundColor(Color.argb(36, 255, 255, 255));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(1, 34);
-        lp.setMargins(2, 0, 2, 0);
-        v.setLayoutParams(lp);
-        return v;
-    }
 
     private TextView makeMiniStatusChip(String text, int color) {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(color);
         tv.setTextSize(12f);
-        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setTypeface(UiType.body);
+        tv.setShadowLayer(5,0,1,Color.BLACK);
         tv.setSingleLine(true);
         return tv;
     }
 
-    private Button makePillButton(String text, int fill, int textColor, float sp) {
+    private Button textAction(String text, int textColor, float sp) {
         Button b = new Button(this);
+        b.setAllCaps(false);
         b.setText(text);
         b.setTextColor(textColor);
         b.setTextSize(sp);
-        b.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        b.setTypeface(UiType.body);
         b.setPadding(12, 4, 12, 4);
         b.setMinHeight(0); b.setMinimumHeight(0);
         b.setMinWidth(0); b.setMinimumWidth(0);
-        b.setBackgroundDrawable(makeFlatPill(fill, 18, Color.argb(48, 255, 255, 255)));
+        b.setBackgroundDrawable(null);
         attachPressFeel(b);
         return b;
     }
@@ -2096,75 +2242,33 @@ public class MainActivity extends Activity {
         return lp;
     }
 
-    /** Flagship Obsidian vertical-gradient frosted glass with 1px specular hairline border. */
     private GradientDrawable makeGlassPill(int radius, boolean amberTint) {
-        int[] cols = amberTint
-                ? new int[]{Color.argb(235, 44, 30, 16), Color.argb(235, 26, 18, 10)}
-                : new int[]{Color.argb(228, 24, 29, 38), Color.argb(232, 13, 16, 22)};
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, cols);
-        d.setCornerRadius(radius);
-        d.setStroke(1, amberTint ? Color.argb(210, 255, 109, 0) : Color.argb(56, 255, 255, 255));
-        return d;
-    }
-
-    private GradientDrawable makeTileBg(boolean activeGlow) {
-        int[] cols = activeGlow
-                ? new int[]{Color.parseColor("#2E2114"), Color.parseColor("#1D150D")}
-                : new int[]{Color.parseColor("#212733"), Color.parseColor("#171C24")};
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, cols);
-        d.setCornerRadius(18);
-        d.setStroke(activeGlow ? 2 : 1, activeGlow ? AMBER : Color.argb(44, 255, 255, 255));
-        return d;
-    }
-
-    private GradientDrawable makeAmberPill(int radius) {
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.parseColor("#FF8A1E"), Color.parseColor("#E65C00")});
-        d.setCornerRadius(radius);
-        d.setStroke(1, Color.argb(120, 255, 255, 255));
-        return d;
-    }
-
-    private GradientDrawable makeCrimsonPill(int radius) {
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.parseColor("#EF5350"), Color.parseColor("#C62828")});
-        d.setCornerRadius(radius);
-        d.setStroke(1, Color.argb(120, 255, 255, 255));
-        return d;
+        return makeFlatPill(amberTint ? 0xf337291c : 0xe8101719,Math.min(radius,10),
+                amberTint ? AMBER : 0x365a7374);
     }
 
     private GradientDrawable makeFlatPill(int fill, int radius, int stroke) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setCornerRadius(radius);
+        d.setCornerRadius(Math.min(radius,9));
         if (stroke != 0) d.setStroke(1, stroke);
         return d;
     }
 
-    private GradientDrawable makeRightRailGradient() {
-        return new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.argb(0, 6, 8, 12), Color.argb(175, 8, 10, 14), Color.argb(230, 8, 10, 14)});
-    }
-
-    private GradientDrawable makeOuterShutterRing() {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.OVAL);
-        d.setColor(Color.argb(75, 0, 0, 0));
-        d.setStroke(4, Color.argb(230, 235, 240, 248));
-        return d;
-    }
 
     private void toggleQMenu(boolean show) {
+        qOverlay.animate().cancel();
+        qCardWrap.animate().cancel();
+        if (show && activeTray!=TRAY_NONE) closeTray();
         if (show) {
             qMainPage.setVisibility(View.VISIBLE);
             qSysPage.setVisibility(View.GONE);
             refreshAllUi();
             qOverlay.setVisibility(View.VISIBLE);
             qOverlay.setAlpha(0f);
-            qCardWrap.setScaleX(0.95f);
-            qCardWrap.setScaleY(0.95f);
-            qOverlay.animate().alpha(1f).setDuration(150).start();
-            qCardWrap.animate().scaleX(1f).scaleY(1f).setDuration(170)
+            qCardWrap.setTranslationX(60f);
+            qOverlay.animate().alpha(1f).setDuration(130).start();
+            qCardWrap.animate().translationX(0f).setDuration(170)
                     .setInterpolator(new DecelerateInterpolator()).start();
         } else {
             qOverlay.animate().alpha(0f).setDuration(120).withEndAction(new Runnable() {
@@ -2218,15 +2322,15 @@ public class MainActivity extends Activity {
     private void configureAutoIsoFloorHeaderButtons(final int reopenTray) {
         if(!stillControls())return;
         trayActionBtn.setVisibility(View.VISIBLE);
-        trayActionBtn.setText("MODE");
-        trayActionBtn.setTextColor(GOLD);
+        trayActionBtn.setText("Mode  " + PROGRAMS[program()]);
+        trayActionBtn.setTextColor(program()!=0?AMBER:Color.WHITE);
         trayActionBtn.setOnClickListener(new View.OnClickListener(){
             public void onClick(View v){openTray(TRAY_EXPOSURE);}
         });
         if(xenonMode!=0 || isoIdx!=0)return;
         trayBtn1.setVisibility(tvIdx==0?View.VISIBLE:View.GONE);
-        trayBtn1.setText("MIN Tv  " + MIN_TV_LABELS[minTvIdx]);
-        trayBtn1.setTextColor(minTvIdx>0?MINT:Color.WHITE);
+        trayBtn1.setText("Min  " + MIN_TV_LABELS[minTvIdx]);
+        trayBtn1.setTextColor(minTvIdx!=1?AMBER:Color.WHITE);
         trayBtn1.setOnClickListener(new View.OnClickListener(){
             public void onClick(View v){
                 minTvIdx=(minTvIdx+1)%MIN_TV_LABELS.length;
@@ -2235,8 +2339,8 @@ public class MainActivity extends Activity {
             }
         });
         trayBtn2.setVisibility(View.VISIBLE);
-        trayBtn2.setText("MAX ISO  " + MAX_ISO_LABELS[maxAutoIsoIdx]);
-        trayBtn2.setTextColor(AMBER);
+        trayBtn2.setText("Max ISO  " + MAX_ISO_LABELS[maxAutoIsoIdx]);
+        trayBtn2.setTextColor(maxAutoIsoIdx!=1?AMBER:Color.WHITE);
         trayBtn2.setOnClickListener(new View.OnClickListener(){
             public void onClick(View v){
                 maxAutoIsoIdx=(maxAutoIsoIdx+1)%MAX_ISO_LABELS.length;
@@ -2245,56 +2349,131 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void layoutReadouts() {
+        // At 4:3 the sensor fits the full screen height. Use its two black
+        // margins, and keep the actual frame centered across display changes.
+        boolean side = currentMode==MODE_PHOTO;
+        FrameLayout.LayoutParams dock=new FrameLayout.LayoutParams(side?RIGHT_RAIL_W:-1,side?-1:78);
+        dock.gravity=side?Gravity.LEFT:Gravity.BOTTOM;
+        if (!side) dock.rightMargin=RIGHT_RAIL_W;
+        bottomDock.setLayoutParams(dock);
+        bottomDock.setOrientation(side?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        bottomDock.setPadding(0,side?28:0,0,side?28:0);
+        bottomDock.setBackgroundColor(side?Color.BLACK:0xbb000000);
+        for(int i=0;i<bottomDock.getChildCount();i++)
+            bottomDock.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(side?-1:0,side?0:-1,1f));
+        FrameLayout.LayoutParams row=(FrameLayout.LayoutParams)topBarRow.getLayoutParams();
+        row.leftMargin=side?RIGHT_RAIL_W:0;
+        row.rightMargin=RIGHT_RAIL_W;
+        topBarRow.setLayoutParams(row);
+        FrameLayout.LayoutParams scale=(FrameLayout.LayoutParams)proEvMeterWrap.getLayoutParams();
+        scale.rightMargin=side?0:RIGHT_RAIL_W/2;
+        scale.bottomMargin=side?14:94;
+        proEvMeterWrap.setLayoutParams(scale);
+    }
+
+    private void updateRailVisibility() {
+        boolean pure=hudView.getInfoLevel()==HudOverlayView.INFO_PURE;
+        topTimerPill.setVisibility((pure && timerIdx==0) || currentMode==MODE_VIDEO ? View.INVISIBLE : View.VISIBLE);
+    }
+
     private void applyInfoScreenLayout() {
+        layoutReadouts();
+        updateRailVisibility();
         int lvl = hudView.getInfoLevel();
         boolean pure = (lvl == HudOverlayView.INFO_PURE);
         boolean pro = (lvl == HudOverlayView.INFO_PRO);
         boolean trayOpen = (activeTray != TRAY_NONE);
+        glView.setZebra(pro && zebra && currentMode!=MODE_VIDEO);
+        hudView.setFrame(frameIdx);
 
         // Adjust gallery-centered viewfinder framing for pure stealth vs normal rail
-        glView.setRightInset(pure ? 0 : RIGHT_RAIL_W);
+        glView.setRightInset(0);
         syncHudViewport();
 
-        topBarRow.setVisibility(pure ? View.GONE : View.VISIBLE);
+        topBarRow.setVisibility(pure || videoRecorder.isRecording() ? View.GONE : View.VISIBLE);
         proStatusPill.setVisibility(pro ? View.VISIBLE : View.GONE);
         bottomDock.setVisibility((pure || trayOpen) ? View.GONE : View.VISIBLE);
         proEvMeterWrap.setVisibility((hudView.showsGuide(HudOverlayView.GUIDE_EV) && !trayOpen) ? View.VISIBLE : View.GONE);
         updateBatteryUi();
         syncLevelSensor();
 
-        rightRail.setBackgroundDrawable(pure ? null : makeRightRailGradient());
+        rightRail.setBackgroundColor(currentMode==MODE_PHOTO ? Color.BLACK : 0x79000000);
         qBtn.setVisibility(pure ? View.INVISIBLE : View.VISIBLE);
         thumbView.setVisibility(pure ? View.INVISIBLE : View.VISIBLE);
-        infoBtn.setText(pure ? "HUD" : "INFO");
-        infoBtn.setBackgroundDrawable(makeFlatPill(
-                pure ? Color.argb(115, 18, 22, 28) : Color.argb(210, 26, 31, 40),
-                18, Color.argb(pure ? 55 : 65, 255, 255, 255)));
+        infoBtn.setPage(lvl);
+        infoBtn.setContentDescription(pure ? "Clean view" : pro ? "Pro view" : "Standard view");
+    }
+
+    private void updateRecipeButtons() {
+        SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+        for(int slot=0;slot<recipeButtons.length;slot++) {
+            int look=prefs.getInt("recipe"+slot+"_look",-1);
+            boolean saved=look>=0 && look<FilmLooks.LOOK_NAMES.length;
+            recipeButtons[slot].setText((char)('A'+slot)+"    "+(saved?FilmLooks.DISPLAY_NAMES[look]:"+"));
+            recipeButtons[slot].setTextColor(saved?FilmLooks.FILM_ACCENTS[look]:SLATE_TXT);
+        }
+    }
+
+    // A recipe never changes exposure, flash, timer or focus.
+    private void storeRecipe(int slot) {
+        String key="recipe"+slot+"_";
+        getSharedPreferences(PREFS,MODE_PRIVATE).edit()
+                .putInt(key+"look",currentLook).putInt(key+"tone",toneIdx)
+                .putInt(key+"grain",grainLevel).putInt(key+"tint",bwTint)
+                .putInt(key+"wb",wbIdx).putInt(key+"ab",wbShiftAB).putInt(key+"gm",wbShiftGM)
+                .putInt(key+"sharp",sharpMode).putBoolean(key+"dr",dr400).apply();
+        updateRecipeButtons();
+        showToast("Saved recipe "+(char)('A'+slot));
+    }
+
+    private void recallRecipe(int slot) {
+        if (busy.get() || videoRecorder.isRecording()) { showToast("Camera busy"); return; }
+        String key="recipe"+slot+"_";
+        SharedPreferences p=getSharedPreferences(PREFS,MODE_PRIVATE);
+        if (!p.contains(key+"look")) { showToast("Hold an empty slot to save the current recipe"); return; }
+        currentLook=clampIdx(p.getInt(key+"look",0),FilmLooks.LOOK_NAMES.length);
+        toneIdx=clampIdx(p.getInt(key+"tone",1),FilmLooks.TONE_LABELS.length);
+        grainLevel=clampIdx(p.getInt(key+"grain",0),FilmLooks.GRAIN_LABELS.length);
+        bwTint=clampIdx(p.getInt(key+"tint",0),FilmLooks.BW_TINT_LABELS.length);
+        sharpMode=clampIdx(p.getInt(key+"sharp",0),SHARP_LABELS.length);
+        dr400=p.getBoolean(key+"dr",true);
+        wbShiftAB=Math.max(-6,Math.min(6,p.getInt(key+"ab",0)));
+        wbShiftGM=Math.max(-6,Math.min(6,p.getInt(key+"gm",0)));
+        glView.setFilmLook(currentLook);
+        glView.setGrainLevel(grainLevel);
+        glView.setToneIndex(toneIdx);
+        glView.setBwTint(bwTint);
+        selectWb(clampIdx(p.getInt(key+"wb",0),WB_LABELS.length));
+        toggleQMenu(false);
+        showToast("Recipe "+(char)('A'+slot)+"   /   "+FilmLooks.LOOK_NAMES[currentLook]);
     }
 
     private void refreshAllUi() {
         // Top pill
-        String mStr = (currentMode == MODE_PHOTO) ? (hiRes16Mp ? "16MP" : "4MP") : MODE_SHORT[currentMode];
-        int modeCol = (currentMode == MODE_VIDEO) ? CRIMSON : AMBER;
+        String mStr = (currentMode == MODE_PHOTO) ? (hiRes16Mp ? "16 MP" : "4 MP") : MODE_SHORT[currentMode];
+
         topModeTxt.setText(mStr);
-        topModeTxt.setTextColor(modeCol);
-        ((GradientDrawable) topModeDot.getBackground()).setColor(modeCol);
-        String lookDisp = FilmLooks.LOOK_NAMES[currentLook];
+        topModeTxt.setTextColor(currentMode==MODE_VIDEO ? CRIMSON : SLATE_TXT);
+        String lookDisp = FilmLooks.DISPLAY_NAMES[currentLook];
         if (currentLook == FilmLooks.LOOK_ACROS && bwTint > 0) {
-            lookDisp = bwTint == 1 ? "ACROS·W" : "ACROS·C";
+            lookDisp = bwTint == 1 ? "Acros · Warm" : "Acros · Cool";
         }
         topLookTxt.setText(lookDisp);
-        topLookTxt.setTextColor(currentLook == 0 ? Color.WHITE : GOLD);
+        topLookTxt.setTextColor(Color.WHITE);
+        updateRailVisibility();
 
         // Floating Exposure Dock
         updateDockTelemetry();
         boolean still=stillControls();
         topFlashPill.setVisibility(still?View.VISIBLE:View.GONE);
-        tileXenon.setVisibility(still?View.VISIBLE:View.GONE);
+        tileXenon.setEnabled(still);
+        tileXenon.setAlpha(still?1f:.4f);
         tileTv.setEnabled(still);
         tileTv.setAlpha(still?1f:.55f);
 
         boolean flashOn = (xenonMode > 0);
-        topFlashPill.setBackgroundDrawable(makeGlassPill(24, flashOn));
+        topFlashTxt.setShadowLayer(4,0,1,Color.BLACK);
         topFlashIcon.setFlashState(xenonMode);
         // Flash off is just a quiet icon; the label appears only when it fires
         topFlashTxt.setText(flashOn ? (XENON_LABELS[xenonMode] + " " + FLASH_PWR_LABELS[flashPowerIdx]) : "");
@@ -2303,12 +2482,12 @@ public class MainActivity extends Activity {
         topFlashPill.setPadding(flashOn ? 14 : 15, 0, flashOn ? 16 : 15, 0);
 
         int ts0 = TIMER_SECS[timerIdx];
-        topTimerPill.setText("SELF " + ts0 + "s");
-        topTimerPill.setVisibility(ts0 > 0 ? View.VISIBLE : View.GONE);
+        topTimerPill.setText(ts0>0 ? String.valueOf(ts0) : "");
+        topTimerPill.setTextColor(ts0>0 ? AMBER : 0xffeeeeea);
 
         // Pro shortcuts: usual colors at default, amber once you've changed them
         proChipAf.setText(AF_LABELS[afModeIdx]);
-        proChipAf.setTextColor(afModeIdx == 0 ? MINT : AMBER);
+        proChipAf.setTextColor(afModeIdx == 0 ? Color.WHITE : AMBER);
         boolean wbChanged = wbIdx > 0 || wbShiftAB != 0 || wbShiftGM != 0;
         String wbShiftStr = (wbShiftAB == 0 && wbShiftGM == 0) ? "" : (" " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
         proChipWb.setText(WB_LABELS[wbIdx] + wbShiftStr);
@@ -2319,50 +2498,48 @@ public class MainActivity extends Activity {
             if (guideBtns[i] == null) continue;
             boolean on = (proGuides & GUIDE_BITS[i]) != 0;
             guideBtns[i].setTextColor(on ? AMBER : SLATE_TXT);
-            guideBtns[i].setBackgroundDrawable(makeFlatPill(
-                    on ? Color.parseColor("#2A2014") : Color.parseColor("#151A22"), 18,
-                    on ? Color.argb(200, 255, 109, 0) : Color.argb(40, 255, 255, 255)));
+            guideBtns[i].setText((on?"• ":"")+GUIDE_NAMES[i]);
         }
 
+        updateRecipeButtons();
+        if (tileFrame!=null) {
+            setSetting((TextView)tileFrame.getChildAt(1), FRAMES[frameIdx], frameIdx!=0);
+            setSetting((TextView)tileZebra.getChildAt(1), zebra?"On":"Off", zebra);
+        }
         // Segmented Mode Bar
-        qModeBtns[0].setText(hiRes16Mp ? "16MP" : "4MP");
+        qModeBtns[0].setText("Photo");
         for (int i = 0; i < qModeBtns.length; i++) {
             boolean act = (i == currentMode);
-            if (act) {
-                qModeBtns[i].setBackgroundDrawable(i == MODE_VIDEO ? makeCrimsonPill(15) : makeAmberPill(15));
-                qModeBtns[i].setTextColor(i == MODE_VIDEO ? Color.WHITE : Color.BLACK);
-            } else {
-                qModeBtns[i].setBackgroundDrawable(makeFlatPill(Color.TRANSPARENT, 15, 0));
-                qModeBtns[i].setTextColor(Color.parseColor("#B0BEC5"));
-            }
+            qModeBtns[i].setTextColor(act ? AMBER : 0xffaaa8a2);
+            qModeBtns[i].setTypeface(act ? UiType.bold : UiType.body);
         }
 
-        // Q Dashboard tiles + subtle amber active override glow!
-        setTileState(tileLook, qValLook, FilmLooks.LOOK_NAMES[currentLook], currentLook != 0, currentLook != 0 ? AMBER : Color.WHITE);
+        // Highlight deviations from the shooting defaults.
+        setSetting(qValLook, FilmLooks.DISPLAY_NAMES[currentLook], currentLook != 0);
         boolean limits=still && isoIdx==0 && xenonMode==0;
-        String tvTileVal=!still?"AUTO":tvIdx>0?TV_LABELS[tvIdx]:limits && minTvIdx>0?"MIN "+MIN_TV_SHORT[minTvIdx]:"AUTO";
-        setTileState(tileTv,qValTv,tvTileVal,still && tvIdx>0,still && tvIdx>0?AMBER:MINT);
-        String isoTileVal=limits?"MAX "+MAX_ISO_LABELS[maxAutoIsoIdx]:ISO_VALS[isoIdx].toUpperCase(Locale.US);
-        setTileState(tileIso,qValIso,isoTileVal,isoIdx>0,isoIdx>0?AMBER:MINT);
+        String tvTileVal=!still?"Auto":tvIdx>0?TV_LABELS[tvIdx]:limits && minTvIdx>0?"Min "+MIN_TV_SHORT[minTvIdx]:"Auto";
+        setSetting(qValTv, tvTileVal, still && tvIdx>0);
+        String isoTileVal=limits?"Max "+MAX_ISO_LABELS[maxAutoIsoIdx]:ISO_VALS[isoIdx].toUpperCase(Locale.US);
+        setSetting(qValIso, isoTileVal, isoIdx>0);
         boolean wbMod = wbIdx > 0 || wbShiftAB != 0 || wbShiftGM != 0;
         String wbTileVal = (wbShiftAB == 0 && wbShiftGM == 0)
                 ? WB_LABELS[wbIdx] : (WB_LABELS[wbIdx] + " " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
-        setTileState(tileWb, qValWb, wbTileVal, wbMod, wbMod ? AMBER : Color.WHITE);
-        setTileState(tileAf, qValAf, AF_LABELS[afModeIdx], afModeIdx != 0, afModeIdx != 0 ? AMBER : MINT);
-        setTileState(tileXenon, qValXenon, XENON_LABELS[xenonMode], xenonMode > 0, xenonMode > 0 ? AMBER : Color.WHITE);
-        setTileState(tileSteady, qValSteady, STEADY_LABELS[steadyMode], steadyMode != 0, steadyMode != 0 ? AMBER : MINT);
+        setSetting(qValWb, wbTileVal, wbMod);
+        setSetting(qValAf, AF_NAMES[afModeIdx], afModeIdx != 0);
+        setSetting(qValXenon, XENON_LABELS[xenonMode], xenonMode > 0);
+        setSetting(qValSteady, STEADY_LABELS[steadyMode], steadyMode != 0);
 
-        setTileState(tileRes, qValRes, hiRes16Mp ? "16MP ROLL" : "4MP DUAL", hiRes16Mp, hiRes16Mp ? AMBER : CYAN);
-        setTileState(tileDr, qValDr, dr400 ? "DR400 WDR" : "DR100 STD", dr400, dr400 ? GOLD : Color.WHITE);
-        setTileState(tileSharp, qValSharp, SHARP_LABELS[sharpMode], sharpMode == 0, sharpMode == 0 ? MINT : Color.WHITE);
+        setSetting(qValRes, hiRes16Mp ? "16 MP" : "4 MP", !hiRes16Mp);
+        setSetting(qValDr, dr400 ? "DR400" : "DR100", !dr400);
+        setSetting(qValSharp, SHARP_LABELS[sharpMode], sharpMode != 0);
         int ts = TIMER_SECS[timerIdx];
-        setTileState(tileTimer, qValTimer, ts == 0 ? "OFF" : ts + " SEC", ts > 0, ts > 0 ? AMBER : Color.WHITE);
-        setTileState(tileSlit, qValSlit, slitVertical ? "VERTICAL" : "HORIZ", slitVertical, slitVertical ? AMBER : Color.WHITE);
-        setTileState(tileSound, qValSound, shutterSound ? "ON" : "OFF", shutterSound, shutterSound ? AMBER : Color.WHITE);
-        setTileState(tileDefCam, qValDefCam, stockCamDisabled ? "ACTIVE" : "SET DEF", stockCamDisabled, stockCamDisabled ? MINT : AMBER);
-        setTileState(tileBoot, qValBoot, bootLaunch ? "ON" : "OFF", bootLaunch, bootLaunch ? MINT : SLATE_TXT);
+        setSetting(qValTimer, ts == 0 ? "Off" : ts + " s", ts > 0);
+        setSetting(qValSlit, slitVertical ? "Vertical" : "Horizontal", slitVertical);
+        setSetting(qValSound, shutterSound ? "On" : "Off", shutterSound);
+        setSetting(qValDefCam, stockCamDisabled ? "Active" : "Set default", stockCamDisabled);
+        setSetting(qValBoot, bootLaunch ? "On" : "Off", bootLaunch);
         if (sysEcoBtn != null) {
-            sysEcoBtn.setText(ecoIdleEnabled ? "ECO-IDLE: ON" : "ECO-IDLE: OFF");
+            sysEcoBtn.setText(ecoIdleEnabled ? "Eco idle on" : "Eco idle off");
             sysEcoBtn.setTextColor(ecoIdleEnabled ? MINT : SLATE_TXT);
         }
         updateBatteryUi();
@@ -2370,10 +2547,10 @@ public class MainActivity extends Activity {
         updateShutterVisual();
     }
 
-    private void setTileState(LinearLayout tile, TextView valView, String text, boolean activeGlow, int textColor) {
-        tile.setBackgroundDrawable(makeTileBg(activeGlow));
-        valView.setText(text);
-        valView.setTextColor(textColor);
+    private void setSetting(TextView valView, String text, boolean activeGlow) {
+        valView.setTextSize(text.length()>12?10f:text.length()>9?11.5f:13f);
+        valView.setText("AUTO".equals(text)?"Auto":text);
+        valView.setTextColor(activeGlow ? AMBER : Color.WHITE);
     }
 
     private static int isoNumber(int idx){
@@ -2391,6 +2568,14 @@ public class MainActivity extends Activity {
                 ExposurePlanner.floor(minTvIdx,equivalentMm[currentZoomLevel]),MAX_ISO_VALS[maxAutoIsoIdx]);
     }
 
+    private void fitReadout(TextView value) {
+        float maxSize=14f*getResources().getDisplayMetrics().scaledDensity;
+        float width=value.getPaint().measureText(value.getText().toString());
+        float size=width>0 ? Math.min(maxSize,value.getTextSize()*(RIGHT_RAIL_W-12)/width) : maxSize;
+        if (Math.abs(value.getTextSize()-size)>.2f)
+            value.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,size);
+    }
+
     private void updateDockTelemetry() {
         boolean still=stillControls(),tv=still && tvIdx>0,manual=isManual();
         ExposurePlanner.Plan p=currentPlan();
@@ -2398,18 +2583,22 @@ public class MainActivity extends Activity {
         glView.setNightGain(p!=null?p.push():still?ISO_NIGHT_GAIN[isoIdx]:1f);
         glView.setPreviewEv(ExposurePlanner.previewEv(reading(),p));
         boolean video=currentMode==MODE_VIDEO;
-        dockLblTv.setText(video?"VIDEO":tv?"Tv LOCK":p!=null&&p.belowFloor?"ISO LIMIT":"SHUTTER");
+        dockLblTv.setText(video?"Video":tv?"Tv lock":p!=null&&p.belowFloor?"ISO limit":"Shutter");
         dockValTv.setText(video?(videoRecorder.isRecording()?"REC":"1080p"):p!=null?p.timeText():tv?TV_LABELS[tvIdx]:liveShutter);
-        dockValTv.setTextColor(video&&videoRecorder.isRecording()?CRIMSON:tv?AMBER:p!=null&&p.belowFloor?GOLD:MINT);
-        dockLblFnum.setText(video?"RATE":still?PROGRAMS[program()]+"  ▾":"IRIS");
-        dockValFnum.setText(video?"30fps":String.format(Locale.US,"F%.1f",still && (meter==null || liveFNum>6)?ExposurePlanner.APERTURE[currentZoomLevel]:liveFNum));
+        dockValTv.setTextColor(video&&videoRecorder.isRecording()?CRIMSON:tv?AMBER:p!=null&&p.belowFloor?GOLD:Color.WHITE);
+        dockLblFnum.setText(video?"Rate":still?PROGRAMS[program()]:"Iris");
+        dockValFnum.setText(video?"30fps":String.format(Locale.US,"f/%.1f",still && (meter==null || liveFNum>6)?ExposurePlanner.APERTURE[currentZoomLevel]:liveFNum));
         dockValIso.setText(p!=null?p.isoText():isoIdx>0?ISO_VALS[isoIdx]:liveAutoIso>0?String.valueOf(liveAutoIso):"—");
-        dockValIso.setTextColor(isoIdx>0?AMBER:MINT);
+        dockValIso.setTextColor(isoIdx>0?AMBER:Color.WHITE);
+        fitReadout(dockValTv);
+        fitReadout(dockValIso);
+        zoomRing.update(currentZoomLevel,equivalentMm.length-1);
         dockValFocal.setText(equivalentMm[currentZoomLevel]+"mm");
+        fitReadout(dockValFocal);
         boolean showMeter=manual || tv && Math.abs(err)>.55;
         displayEv=showMeter?(float)Math.max(-2,Math.min(2,err)):currentEv/3f;
         evScaleView.invalidate();
-        dockLblEv.setText(showMeter?"METER EV":"EV");
+        dockLblEv.setText(showMeter?"Meter":"EV");
         if(showMeter){
             dockValEv.setText(reading()==null?"—":String.format(Locale.US,"%+.1f",err));
             dockValEv.setTextColor(Math.abs(err)>.55?GOLD:Color.WHITE);
@@ -2497,6 +2686,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed=false;
+        if (activeTray==TRAY_FILM) closeTray();
         isForeground = false;
         if (reopening!=null) removeReview();
         hideCaptureView();
@@ -2538,7 +2728,7 @@ public class MainActivity extends Activity {
         boolean pure = hudView != null && hudView.getInfoLevel() == HudOverlayView.INFO_PURE;
         railBattRow.setVisibility((!pure || low) ? View.VISIBLE : View.INVISIBLE);
         if (ecoSleepPctTxt != null) {
-            ecoSleepPctTxt.setText("BATTERY " + battPct + "%" + (battCharging ? "  •  CHARGING" : ""));
+            ecoSleepPctTxt.setText("Battery  " + battPct + "%" + (battCharging ? "  ·  Charging" : ""));
         }
     }
 
@@ -3006,6 +3196,7 @@ public class MainActivity extends Activity {
         cancelCreativeState();
         int oldMode = currentMode;
         currentMode = newMode;
+        applyInfoScreenLayout();
         if(!stillControls()){xenonMode=0;if(isoIdx>7)isoIdx=0;}
         savePrefs();
         refreshAllUi();
@@ -3097,7 +3288,7 @@ public class MainActivity extends Activity {
         afModeIdx = idx;
         savePrefs();
         refreshAllUi();
-        showToast("Focus: " + AF_LABELS[idx]);
+        showToast("Focus: " + AF_NAMES[idx]);
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null || busy.get()) return;
@@ -3342,6 +3533,7 @@ public class MainActivity extends Activity {
                             @Override public void run() {
                                 recBanner.setText("● REC  00:00");
                                 recBanner.setVisibility(View.VISIBLE);
+                                topBarRow.setVisibility(View.GONE);
                                 updateShutterVisual();
                                 updateDockTelemetry();
                                 uiHandler.postDelayed(recTimerTask, 500L);
@@ -3376,6 +3568,7 @@ public class MainActivity extends Activity {
                 uiHandler.post(new Runnable() {
                     @Override public void run() {
                         recBanner.setVisibility(View.GONE);
+                        applyInfoScreenLayout();
                         updateShutterVisual();
                         updateDockTelemetry();
                         if (f != null) {
@@ -3868,7 +4061,7 @@ public class MainActivity extends Activity {
     private void loadLatestThumbnailAsync() {
         procExec.execute(new Runnable() {
             @Override public void run() {
-                java.util.List<File> list=MediaIndex.scan();
+                java.util.List<File> list=MediaIndex.scan(MainActivity.this);
                 if (!list.isEmpty()) updateThumbFromFile(list.get(0));
                 else uiHandler.post(new Runnable() {
                     public void run() {
@@ -4041,11 +4234,11 @@ public class MainActivity extends Activity {
         };
         stage.setClickable(true);
         TextView back=new TextView(this);
-        back.setText("◀ SHOOT");
+        back.setText("‹ Shoot");
         back.setGravity(Gravity.CENTER);
         back.setTextColor(Color.WHITE);
         back.setTextSize(13f);
-        back.setTypeface(Typeface.DEFAULT_BOLD);
+        back.setTypeface(UiType.bold);
         back.setBackgroundDrawable(makeGlassPill(22,false));
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { cancelReviewRequest(); }
@@ -4075,7 +4268,7 @@ public class MainActivity extends Activity {
         status.setText("Capturing…");
         status.setTextColor(Color.WHITE);
         status.setTextSize(14f);
-        status.setTypeface(Typeface.DEFAULT_BOLD);
+        status.setTypeface(UiType.bold);
         status.setBackgroundDrawable(makeGlassPill(26,false));
         status.setPadding(52,10,24,10);
         lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
@@ -4095,7 +4288,7 @@ public class MainActivity extends Activity {
     private void hideCaptureView() {
         if (captureView==null || captureView.getVisibility()!=View.VISIBLE) return;
         captureView.setVisibility(View.INVISIBLE);
-        glView.setRightInset(hudView.getInfoLevel()==HudOverlayView.INFO_PURE ? 0 : RIGHT_RAIL_W);
+        glView.setRightInset(0);
         shootingControls.setVisibility(View.VISIBLE);
     }
 
@@ -4215,6 +4408,7 @@ public class MainActivity extends Activity {
         r.shield.setClickable(true);
         r.shield.setBackgroundColor(Color.argb(75,0,0,0));
         TextView message=new TextView(this);
+        message.setTypeface(UiType.body);
         message.setText("Opening camera…");
         message.setTextColor(Color.WHITE);
         message.setTextSize(16f);
@@ -4236,6 +4430,7 @@ public class MainActivity extends Activity {
     }
 
     private void toggleDefaultCameraRoot() {
+        if (MediaIndex.studio(this)) return;
         final boolean disableStock = !stockCamDisabled;
         showToast(disableStock ? "Setting Boot-Safe Default Camera..." : "Restoring Stock Shutter Button...");
         new Thread(new Runnable() {
@@ -4377,8 +4572,14 @@ public class MainActivity extends Activity {
             return true;
         }
         if (code == KeyEvent.KEYCODE_BACK && action == KeyEvent.ACTION_DOWN) {
-            if (qOverlay.getVisibility() == View.VISIBLE) { toggleQMenu(false); return true; }
-            if (activeTray != TRAY_NONE) { closeTray(); return true; }
+            if (qOverlay.getVisibility() == View.VISIBLE) {
+                if (qSysPage.getVisibility()==View.VISIBLE) {
+                    qSysPage.setVisibility(View.GONE);
+                    qMainPage.setVisibility(View.VISIBLE);
+                } else toggleQMenu(false);
+                return true;
+            }
+            if (activeTray != TRAY_NONE) { finishTray(); return true; }
             if (videoRecorder.isRecording()) { stopVideoRecordingAsync(); return true; }
             if (doubleExpFirst != null || slitActive) {
                 cancelCreativeState();
@@ -4402,7 +4603,7 @@ public class MainActivity extends Activity {
             slashPaint.setStyle(Paint.Style.STROKE);
             slashPaint.setStrokeWidth(2.4f);
             slashPaint.setStrokeCap(Paint.Cap.ROUND);
-            slashPaint.setColor(Color.parseColor("#8C99A8"));
+            slashPaint.setColor(Color.parseColor("#B1BFBE"));
         }
 
         void setFlashState(int m) {
@@ -4414,8 +4615,8 @@ public class MainActivity extends Activity {
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            boltPaint.setColor(mode == 0 ? Color.parseColor("#8C99A8")
-                    : (mode == 1 ? Color.parseColor("#FF6D00") : Color.parseColor("#FFD54F")));
+            boltPaint.setColor(mode == 0 ? Color.parseColor("#B1BFBE")
+                    : (mode == 1 ? Color.parseColor("#FFB763") : Color.parseColor("#FFD54F")));
             bolt.reset();
             bolt.moveTo(w * 0.58f, h * 0.06f);
             bolt.lineTo(w * 0.18f, h * 0.54f);
@@ -4462,7 +4663,7 @@ public class MainActivity extends Activity {
             float w = getWidth(), h = getHeight();
             if (w <= 4 || h <= 4) return;
             float bodyW = w - 4f;
-            int col = charging ? Color.parseColor("#69F0AE")
+            int col = charging ? Color.parseColor("#92E2C2")
                     : (pct <= 15 ? Color.parseColor("#EF5350")
                     : (pct <= 35 ? Color.parseColor("#FFD54F") : Color.parseColor("#E4EAEF")));
             shellPaint.setColor(col);
@@ -4514,7 +4715,7 @@ public class MainActivity extends Activity {
             badgePaint.setColor(Color.argb(190, 0, 0, 0));
             txtPaint.setColor(Color.WHITE);
             txtPaint.setTextSize(11.5f);
-            txtPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            txtPaint.setTypeface(UiType.bold);
             txtPaint.setTextAlign(Paint.Align.CENTER);
         }
 
@@ -4532,7 +4733,16 @@ public class MainActivity extends Activity {
             int w = getWidth(), h = getHeight();
             if (w <= 4 || h <= 4) return;
             rect.set(2f, 2f, w - 2f, h - 2f);
-            float r = 16f;
+            float r = 7f;
+            if (bmp==null && !awaitingPreview) {
+                float x=w*.5f, y=h*.5f;
+                rect.set(x-20,y-16,x+20,y+16);
+                c.drawRoundRect(rect,4,4,rimPaint);
+                c.drawCircle(x+9,y-6,3,txtPaint);
+                c.drawLine(x-19,y+9,x-7,y-4,rimPaint);
+                c.drawLine(x-7,y-4,x+12,y+15,rimPaint);
+                return;
+            }
             c.drawRoundRect(rect, r, r, bgPaint);
             if (bmp != null && !bmp.isRecycled() && shader != null) {
                 float bw = bmp.getWidth(), bh = bmp.getHeight();
@@ -4546,6 +4756,7 @@ public class MainActivity extends Activity {
                 c.drawRoundRect(rect, r, r, imgPaint);
             }
             c.drawRoundRect(rect, r, r, rimPaint);
+
             if (awaitingPreview) {
                 c.drawRoundRect(rect, r, r, badgePaint);
                 c.drawText(reviewRequested ? "OPENING…" : "CAPTURE…",w/2f,h/2f+4f,txtPaint);
@@ -4570,7 +4781,7 @@ public class MainActivity extends Activity {
             tickPaint.setStrokeWidth(2f);
             labelPaint.setColor(Color.argb(225, 238, 242, 248));
             labelPaint.setTextSize(11.5f);
-            labelPaint.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            labelPaint.setTypeface(UiType.bold);
             labelPaint.setTextAlign(Paint.Align.CENTER);
             pointerPaint.setColor(AMBER);
         }

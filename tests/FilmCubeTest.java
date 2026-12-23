@@ -23,8 +23,14 @@ public class FilmCubeTest {
 
     public static void main(String[] args) {
         Random random=new Random(110);
-        for(int look=8;look<=9;look++) for(int tone=0;tone<=2;tone++) {
+        check(!FilmCube.uses(7) && !FilmCube.uses(FilmCube.SILVER+1));
+        for(int look=FilmCube.CHROME;look<=FilmCube.SILVER;look++) for(int tone=0;tone<=2;tone++) {
+            check(FilmCube.uses(look));
             int[] lut=FilmCube.table(look,tone);
+            check(lut.length==4913 && lut==FilmCube.table(look,tone));
+            if(tone>0) check(!Arrays.equals(lut,FilmCube.table(look,tone-1)));
+            for(int prevLook=FilmCube.CHROME;prevLook<look;prevLook++)
+                check(!Arrays.equals(lut,FilmCube.table(prevLook,tone)));
             for(int i=0;i<65536;i++) {
                 int r=random.nextInt(256),g=random.nextInt(256),b=random.nextInt(256);
                 check(FilmCube.sample(lut,r,g,b)==exact(lut,r,g,b));
@@ -58,6 +64,7 @@ public class FilmCubeTest {
         }
         System.out.printf("Grain mean %.3f, 1px correlation %.3f%n",avg/65536,cov/var);
         check(Math.abs(avg/65536)<2 && cov/var>.3 && cov/var<.9);
-        System.out.println("PASS 393216 interpolations, 6 tone ramps, continuous grain across 144-row tiles");
+        int count=(FilmCube.SILVER-FilmCube.CHROME+1)*3;
+        System.out.println("PASS "+count*65536+" interpolations, "+count+" tone ramps, continuous grain across 144-row tiles");
     }
 }

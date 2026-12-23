@@ -4,13 +4,13 @@
 
 **New PC migration · 23 December 2026** — [Start here](START-HERE.md) · [Claude handoff](CLAUDE.md) · [Chat and screenshots](handoff/CONVERSATION.md) · [Version archive](handoff/history/README.md)
 
-The root contains the integrated v11.3 build. It passed offline checks and build verification. The last confirmed hardware version in this project’s test notes was v11.2. Verify what is on the camera before updating.
+**E-Cam Studio 12.1** installs as `com.ecam.studio` alongside the original `com.ecam.gc100` app. Studio has its own preferences, signing key and `DCIM/ECamStudio` album. The migration notes above document the older 11.3 release.
 
 **E-Cam lets a Samsung Galaxy Camera shoot 16 MP photos with a broken mechanical shutter.**
 
 This project started with a jammed zoom lens. The repair restored the zoom, but the shutter and aperture blades stayed open, washing out daylight shots. E-Cam switches the camera’s image processor to electronic rolling shutter just before each exposure.
 
-[v11.0 tests](docs/v11.0.md) · [v11.3 source](src/main/) · [Build](#build-on-windows) · [Camera safeguards](#camera-safeguards)
+[v11.0 tests](docs/v11.0.md) · [v12.1 source](src/main/) · [Build](#build-on-windows) · [Camera safeguards](#camera-safeguards)
 
 ## Shoot and review
 
@@ -18,11 +18,12 @@ This project started with a jammed zoom lens. The repair restored the zoom, but 
 
 *On-device screenshots from development builds. The Quick Control panel is from v8.5. Later versions include additional recipes.*
 
-1. **Open the viewfinder.** On a GC100 configured for shutter launch, press the physical shutter from Home. The [launch handler](src/main/java/com/ecam/gc100/LaunchGate.java) groups repeat key events so one press opens the app once.
-2. **Choose a look.** Tap the film name at the upper left to change the recipe, tone or grain. Tap **Q** to adjust shutter speed, ISO, focus and white balance. Settings you change turn amber. Hold a shooting tile in Q, or an exposure readout, to reset it.
-3. **Review the shot.** Tap the corner thumbnail. E-Cam can show a preview from memory while the lens retracts and the full JPEG finishes saving. The [viewer](src/main/java/com/ecam/gc100/PlaybackPanel.java) picks up the finished file when it becomes available.
-
-Drag sideways on the **EV** readout to adjust exposure compensation. **INFO** cycles Standard, Pro and Clean displays. In Pro, the focus and white balance shortcuts sit at the top, and you choose the grid, electronic level, histogram, EV scale and center mark under **Q › System › Pro display**.
+1. **Open Studio from its launcher icon.** Physical buttons work while shooting. Studio leaves boot and global shutter launch to the original apps.
+2. **Tap a readout** on the left to adjust it. Hold to reset it. Slide up or down on EV for compensation in photo mode. In wide modes the controls move to the bottom and EV slides sideways.
+3. **Tap the film name** or swipe up to compare thirteen looks on a sample from the current scene. Petal 100, Dusk 250 and Silver 500 are original portrait, cinema and bleach-bypass interpretations. The numbers leave ISO unchanged. Tap a look for a full-frame preview. Tap the selected look again to close the strip. The strip always shows six whole previews and stops on a whole one. The thin line below shows how far along you are. Amber marks anything changed from its default. The WB button opens white balance, and Done there returns to your place in the strip. Small previews approximate color and omit full-resolution grain and bloom.
+4. **Tap the sliders** for shooting settings. Hold A, B or C to store the current look, tone, grain, tint, white balance, shifts, sharpness and dynamic range. Tap a saved recipe to restore those settings.
+5. **Tap the bottom-right frame icon** to cycle Standard, Pro and Clean. Hold it for setup. Pro supports a grid, level, histogram, EV scale and center mark. Studio adds framing masks and optional orange and blue stripes for very bright and dark preview areas. These guides leave saved pixels untouched.
+6. **Tap the gallery icon** to review Studio photos or develop a copy.
 
 With **Eco-Idle** enabled, the viewfinder slows down when the camera is still. After about 90 seconds of inactivity, standby stops the preview and gyro. While the screen is lit, tap or half-press the shutter to resume.
 
@@ -62,20 +63,19 @@ Both outputs matched the Java encoder byte for byte. These are individual runs. 
 
 ## Build on Windows
 
-**Target** · Samsung EK-GC100 running Android 4.1.2 (API 16) with Samsung camera libraries. The package is `com.ecam.gc100`. The [v11.0 tag](https://github.com/HypeLights/ek-gc100-ecam/tree/v11.0) preserves the tested source. v11.2 was confirmed on the test camera on 21 December 2026. v11.3 adds the viewfinder refinements described above and steadier metering; it passed local checks and still needs on-camera validation.
+**Target** · Samsung EK-GC100 running Android 4.1.2 (API 16) with Samsung camera libraries.
 
-Install Android Studio with its bundled JBR, Android SDK Platform 36 and Build Tools 36.0.0. Run the following in PowerShell from the repository root.
+Use Android Studio JBR, SDK Platform 36, Build Tools 36.0.0 and Zig 0.13.0. Set ECAM_SDK and ECAM_ZIG if needed. The Studio wrapper recognizes this checkout’s local toolchain in build/toolchain.
 
 ```powershell
-# Optional when Zig is already in the build tree
-$env:ECAM_ZIG = 'C:\tools\zig-0.13.0\zig.exe'
-.\build.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Studio.ps1
 ```
 
-[build.ps1](build.ps1) writes the APK to `dist/` and `releases/`. Without Zig 0.13 the build uses platform JPEG processing. Building leaves the camera untouched.
+This runs the offline tests and builds `dist/ECam-Studio-v12.1.apk`. The Studio key and Windows-protected password file live under `$HOME\E-Cam-private\keys`. Use `-CreateKey` only when starting a new signing identity. Keep both files outside Git. Windows ties the password file to this account on this computer. Back up the keystore and its password securely before migrating computers.
 
-> [!IMPORTANT]
-> For an in-place update, set `ECAM_KEYSTORE` to the original matching signing key before building. Otherwise the script can create a new debug key that cannot update the installed copy. Keep signing keys outside Git.
+Studio uses Atkinson Hyperlegible for controls. Personal Studio builds also use Gotham Medium for headings and film names when `$HOME\E-Cam-private\fonts\Gotham-Medium.otf` is present. Without that file they use Atkinson Hyperlegible Bold. Keep Gotham outside the repository and omit it from builds for distribution.
+
+For the original package, follow the original-key checks in [START-HERE.md](START-HERE.md) using `tools/Check-ECam.ps1 -Build`. The output filename now ends in v12.0.apk.
 
 <details>
 <summary><strong>Run the offline color and shutter tests</strong></summary>

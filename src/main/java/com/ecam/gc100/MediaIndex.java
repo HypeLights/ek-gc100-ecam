@@ -10,8 +10,17 @@ import java.util.List;
 import java.util.Locale;
 
 final class MediaIndex {
-    static List<File> scan() {
-        File dir=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),"ECam");
+    static boolean studio(android.content.Context context) {
+        return "com.ecam.studio".equals(context.getPackageName());
+    }
+
+    static File folder(android.content.Context context) {
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
+                studio(context) ? "ECamStudio" : "ECam");
+    }
+
+    static List<File> scan(android.content.Context context) {
+        File dir=folder(context);
         List<File> media=new ArrayList<File>();
         File[] files=dir.listFiles();
         if (files==null) return media;

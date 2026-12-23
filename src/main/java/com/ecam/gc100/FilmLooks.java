@@ -8,7 +8,7 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 
 /**
- * 8 Authentic Fujifilm X-Series Hybrid 12-Bit Hardware + Fixed-Point LUT Film Simulations (v8.5):
+ * E-Cam film recipes, including Fuji-inspired JPEG interpretations.
  *  - Programs native 12-bit M-9MO ISP registers (GBAM 2D WB Shift, Hardware Tone 0x02:0x25, Chroma 0x02:0x0F)
  *  - Finishes with zero-float, zero-division 256-entry LUT + fixed-point Color Chrome Effect,
  *    Filmic Highlight Roll-Off, Split-Toning, Tone Bias (SOFT/STD/PUNCH), and
@@ -27,7 +27,26 @@ public class FilmLooks {
     public static final int LOOK_800T = 7;     // 800T (CineStill 800T Tungsten)
 
     public static final String[] LOOK_NAMES = {
-            "PROVIA", "CL.CHROME", "CL.NEG", "NOST.NEG", "REALA", "VELVIA", "ACROS", "800T", "CHROME S", "NEG 400"
+            "PROVIA", "CL.CHROME", "CL.NEG", "NOST.NEG", "REALA", "VELVIA", "ACROS", "800T", "CHROME S", "NEG 400",
+            "PETAL 100", "DUSK 250", "SILVER 500"
+    };
+
+    // UI names can evolve without changing stored IDs or filenames.
+    static final String[] DISPLAY_NAMES = {
+            "Provia", "Classic Chrome", "Classic Neg", "Nostalgic Neg", "Reala", "Velvia",
+            "Acros", "800T", "Chrome S", "Neg 400", "Petal 100", "Dusk 250", "Silver 500"
+    };
+    static final int[] FILM_ACCENTS = {
+            0xff90A4AE, // PROVIA
+            0xff00E676, // CL.CHROME
+            0xffFF7043, // CL.NEG
+            0xffFFB300, // NOST.NEG
+            0xffFFAB91, // REALA
+            0xffAB47BC, // VELVIA
+            0xffECEFF1, // ACROS
+            0xff26C6DA, // 800T
+            0xff97AC84, 0xffE68E64,
+            0xfff1a9ad, 0xff77d5bc, 0xffb2c7de
     };
 
     public static final String[] GRAIN_LABELS = { "OFF", "WEAK", "STRONG" };
@@ -36,11 +55,11 @@ public class FilmLooks {
     public static final String[] FRAME_LABELS = { "NONE", "WHITE", "BLACK" };
 
     // 12-bit M-9MO Hardware Recipe Bases (stacked cleanly with user's custom 2D WB Shift!)
-    // Order: PROVIA, CL.CHROME, CL.NEG, NOST.NEG, REALA, VELVIA, ACROS, 800T
-    public static final int[] ISP_BASE_AB     = { 0, -2,  2,  3,  2,  1,  0, -3, 0, 0 };
-    public static final int[] ISP_BASE_GM     = { 0,  1,  3,  1, -2, -1,  0,  2, 0, 0 };
-    public static final int[] ISP_BASE_TONE   = { 3,  4,  4,  3,  2,  4,  5,  4, 3, 3 };
-    public static final int[] ISP_BASE_CHROMA = { 3,  2,  3,  4,  3,  5,  3,  3, 3, 3 };
+    // Indexed by persistent look ID. Cube-based films use neutral ISP bases.
+    public static final int[] ISP_BASE_AB     = { 0, -2,  2,  3,  2,  1,  0, -3, 0, 0, 0, 0, 0 };
+    public static final int[] ISP_BASE_GM     = { 0,  1,  3,  1, -2, -1,  0,  2, 0, 0, 0, 0, 0 };
+    public static final int[] ISP_BASE_TONE   = { 3,  4,  4,  3,  2,  4,  5,  4, 3, 3, 3, 3, 3 };
+    public static final int[] ISP_BASE_CHROMA = { 3,  2,  3,  4,  3,  5,  3,  3, 3, 3, 3, 3, 3 };
 
     // Precomputed 256-entry filmic tone curves (keyed by [look][toneIdx 0..2]) — zero runtime float math!
     static final int[][][] TONE_LUTS = new int[8][3][256];

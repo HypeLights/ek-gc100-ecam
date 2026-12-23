@@ -7,7 +7,6 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -50,7 +49,7 @@ public class WbShiftGridView extends View {
         dotGlowPaint.setColor(Color.argb(95, 255, 109, 0));
         dotCorePaint.setColor(Color.parseColor("#FF6D00"));
         lblPaint.setTextSize(17f);
-        lblPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        lblPaint.setTypeface(UiType.bold);
         lblPaint.setTextAlign(Paint.Align.CENTER);
     }
 
