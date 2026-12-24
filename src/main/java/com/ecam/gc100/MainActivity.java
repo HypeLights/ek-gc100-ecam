@@ -3727,9 +3727,11 @@ public class MainActivity extends Activity {
 
     private boolean autoExposure() { return tvIdx==0 && isoIdx==0; }
 
-    /** The exposure a fast drive uses. Only dim automatic scenes differ from the plan. */
+    /** The exposure to shoot. Automatic ones use speeds the sensor really keeps, and fast drives shorten dim ones. */
     private ExposurePlanner.Plan drivePlan(ExposurePlanner.Plan p) {
-        int d=p==null || !fastReady ? 0 : DrivePolicy.dimDenominator(driveMode,autoExposure(),p.sec);
+        if (p==null || !autoExposure()) return p;
+        int d=fastReady ? DrivePolicy.dimDenominator(driveMode,true,p.sec) : 0;
+        if (d==0) d=ExposurePlanner.flickerSafe(p.sec);
         return d==0 ? p : p.at(d);
     }
 
@@ -3754,7 +3756,7 @@ public class MainActivity extends Activity {
         // In dim light the viewfinder is slower than 30 fps, and the start cannot be timed.
         ExposurePlanner.Plan scene=planForShot();
         boolean dim=scene!=null && DrivePolicy.dimDenominator(driveMode,autoExposure(),scene.sec)!=0;
-        burst.arm(plan.hal,plan.denom,String.valueOf(Math.min(3200,plan.iso)),plan.boost(),!dim);
+        burst.arm(plan.hal,plan.denom,String.valueOf(Math.min(3200,plan.iso)),plan.boost(),!dim,currentZoomLevel);
         armedFrames=glView.framesSeen();
         armedAt=android.os.SystemClock.elapsedRealtime();
         armedPlan=plan;
@@ -4147,8 +4149,12 @@ public class MainActivity extends Activity {
             long focused=android.os.SystemClock.elapsedRealtime();
             while (!auto && !DrivePolicy.settled(glView.framesSeen()-first,
                     android.os.SystemClock.elapsedRealtime()-armed)) Thread.sleep(4);
-            if (steadyBudget>0 && gyroTrigger.isAvailable()) gyroTrigger.waitForSteadyValley(0.85f,steadyBudget);
+            if (steadyBudget>0 && gyroTrigger.isAvailable()) {
+                GyroSteadyTrigger.Result r=gyroTrigger.waitForSteadyValley(0.85f,steadyBudget);
+                Log.i("ECamReview",String.format(Locale.US,"steady waitMs=%d from=%.2f to=%.2f",r.waitMs,r.startDegPerSec,r.fireDegPerSec));
+            }
             long fire=android.os.SystemClock.elapsedRealtime();
+            Log.i("ECamReview",String.format(Locale.US,"quick plan %s iso=%d ev=%.2f auto=%b meter=%s/%d zoom=%d",plan.timeText(),plan.iso,plan.errorEv,auto,liveShutter,liveAutoIso,currentZoomLevel));
             hudView.triggerShutterFlash();
             if (hold) {
                 activeBurst=burst;

@@ -51,6 +51,9 @@ public final class ExposurePlannerTest {
             check(p.iso>5000 || Math.abs(p.errorEv)<.25,"avoidable auto exposure error "+p.errorEv);
             count++;
         }
+        for(int d:new int[]{8000,125,100,30,25,15,4})if(ExposurePlanner.flickerSafe(1.0/d)!=0)throw new AssertionError(d);
+        int[][] safe={{95,100},{86,100},{80,50},{63,50},{60,50},{50,50},{45,30},{40,30},{34,30}};
+        for(int[] v:safe)if(ExposurePlanner.flickerSafe(1.0/v[0])!=v[1])throw new AssertionError(v[0]);
         System.out.println("PASS "+count+" auto exposures, priority modes, manual locks and stale samples");
     }
 }

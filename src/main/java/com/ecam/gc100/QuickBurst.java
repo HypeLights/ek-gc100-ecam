@@ -51,6 +51,8 @@ final class QuickBurst {
     private static final int ENOUGH_FRAMES=3, FRAMES_LIMIT_MS=200;
     private static final int START_PERCENT=20;     // In the app 10 to 20 works best. Its timestamps run about 3 ms late.
     private static final int JPEG_LIMIT_10_MB=0x00A00000; // 0B:0F to 12 when the camera opens.
+    private static final int FRAME_OVERDUE_MS=170, KICK_MS=70, KICK_LIMIT_MS=900, KICK_SETTLE_MS=40;
+    private static final int FIRST_SILENT_ZOOM=5;
     private static final int AWAKE_THREADS=2;
     private static final long AWAKE_LIMIT_NS=1000000000L;
     private static final int LAST_BEFORE_STOP=2;   // The third frame is already exposed when the second is written.
@@ -65,8 +67,10 @@ final class QuickBurst {
     private boolean armed, fired;
     private final AtomicInteger written=new AtomicInteger();
     private boolean timed;
+    private int zoomStep;
+    private long offAt; // When the viewfinder was switched off, or 0.
     private long clockFrom;
-    int startPercent=START_PERCENT;
+    int startPercent=START_PERCENT, kickMs=KICK_MS;
     int releaseMs=RELEASE_MS, againMs=AGAIN_MS; // Only the lab changes these.
     private volatile boolean running, stopRequested;
     private boolean stalled;
@@ -74,11 +78,12 @@ final class QuickBurst {
     QuickBurst(SecCameraBridge cam,File folder,Viewfinder finder) { this.cam=cam; this.folder=folder; this.finder=finder; }
 
     /** Selects the pipeline and locks exposure. Wait for DrivePolicy.settled if the exposure must be exact. */
-    void arm(int hal,int denom,String halIso,int isoOverride,boolean timed) throws Exception {
+    void arm(int hal,int denom,String halIso,int isoOverride,boolean timed,int zoomStep) throws Exception {
         if (!IspLine.open()) throw new IllegalStateException("ISP line closed");
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IllegalStateException("Burst folder");
         // The planner gives a denominator only when it overrides the shutter table.
         int speed=denom>0 ? denom : DrivePolicy.denominator(SecCameraBridge.SHUTTER_TABLE[hal]);
+        this.zoomStep=zoomStep;
         this.timed=timed && speed>=SLOWEST_TIMED && speed<=FASTEST_TIMED;
         armed=true;
         cam.setShootingMode(SecCameraBridge.SHOOTING_BURST);
@@ -235,6 +240,40 @@ final class QuickBurst {
         try { cam.stopBurst(); } catch (Throwable t) { Log.w(TAG,"stop",t); }
     }
 
+    private boolean awaitFrame(int seen,int ms) {
+        long limit=SystemClock.elapsedRealtime()+ms;
+        while (finder.frames()==seen) {
+            if (SystemClock.elapsedRealtime()>=limit) return false;
+            SystemClock.sleep(2);
+        }
+        return true;
+    }
+
+    /**
+     * From zoom step 5 (64 mm) the ISP reports viewfinder mode after a burst but sends no frames.
+     * After three seconds Samsung's library takes that for an electrical fault and resets the
+     * camera, which retracts the lens. Switching the mode off and on starts the frames, 0.35 s
+     * later. This is the first half. It runs while the library finishes the photo.
+     */
+    private void viewOff() {
+        IspLine.maskMode(true);
+        IspLine.viewfinder(false);
+        offAt=SystemClock.elapsedRealtime();
+    }
+
+    private void viewOn() {
+        SystemClock.sleep(Math.max(0,offAt+kickMs-SystemClock.elapsedRealtime()));
+        IspLine.viewfinder(true);
+    }
+
+    /** Ends the switch. The masked interrupt comes just before the first frame. */
+    private void viewSettled(int seen) {
+        boolean back=awaitFrame(seen,KICK_LIMIT_MS);
+        SystemClock.sleep(KICK_SETTLE_MS);
+        IspLine.maskMode(false);
+        Log.i(TAG,"view switched ms="+(SystemClock.elapsedRealtime()-offAt)+" back="+back);
+    }
+
     /**
      * These go through files that Samsung's library reads. Right after a photo they can wait a
      * second for the storage, so the live view comes first.
@@ -256,7 +295,8 @@ final class QuickBurst {
      */
     boolean startPreview() throws Exception {
         if (!fired) { cam.startPreview(); return true; }
-        int irqs=IspLine.interrupts();
+        if (offAt!=0) viewOn();
+        int irqs=IspLine.interrupts(),seen=finder.frames();
         final int nice=android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY;
         int before=android.os.Process.getThreadPriority(android.os.Process.myTid());
         android.os.Process.setThreadPriority(nice); // The camera service inherits it for this call.
@@ -278,6 +318,13 @@ final class QuickBurst {
         long ms=(System.nanoTime()-from)/1000000;
         // Each mode switch raises an interrupt. Going straight back raises none.
         boolean direct=irqs<0 ? ms<RESUME_LIMIT_MS : IspLine.interrupts()==irqs;
+        if (offAt!=0) viewSettled(seen);
+        else if (direct && !awaitFrame(seen,FRAME_OVERDUE_MS)) {
+            Log.w(TAG,"No frames after the restart");
+            viewOff();
+            viewOn();
+            viewSettled(seen);
+        }
         restoreRegisters();
         // The driver leaves the JPEG size limit at 3 MB. Normal photos would lose a quarter of their data.
         // It is one 32-bit value and changes only when all four bytes are written.
@@ -291,6 +338,7 @@ final class QuickBurst {
         if (!armed) return;
         armed=false;
         if (!fired) restoreRegisters();
+        else if (zoomStep>=FIRST_SILENT_ZOOM && !stalled) viewOff();
         try { cam.endBurst(); } catch (Throwable t) { Log.w(TAG,"end",t); }
         try { cam.setBurstListener(null); } catch (Throwable ignored) {}
         try {

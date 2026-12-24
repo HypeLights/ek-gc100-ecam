@@ -5,14 +5,15 @@ import android.util.Log;
 import java.io.File;
 
 /**
- * Direct line to the image processor for the two messages QuickBurst needs. Samsung's
+ * Direct line to the image processor for the few messages QuickBurst needs. Samsung's
  * driver holds its command lock while it waits, so nothing sent through the camera library
  * can reach the processor at that moment. Needs root once per boot to hand the I2C device
- * to this app alone. The native side can send nothing except these two messages.
+ * to this app alone. The native side can send nothing except fixed messages.
  */
 final class IspLine {
     private static final String DEVICE="/dev/i2c-0";
-    private static final int STABILIZER_INTERRUPT=1, REPEAT_TRANSFER=2;
+    private static final int STABILIZER_INTERRUPT=1, REPEAT_TRANSFER=2,
+            MASK_MODE_INTERRUPT=3, UNMASK_MODE_INTERRUPT=4, SETUP_MODE=5, VIEWFINDER_MODE=6;
 
     static boolean open() { return new File(DEVICE).canWrite() && ParallelJpeg.available(); }
 
@@ -70,6 +71,13 @@ final class IspLine {
         int sent=ParallelJpeg.ispAsk(waitMicros);
         if (sent!=1) throw new IllegalStateException("ISP ask "+sent);
     }
+
+    /**
+     * Steps of a viewfinder restart behind the driver's back. It collects one mode interrupt per
+     * switch it makes itself, so these must stay masked or the next photo hangs.
+     */
+    static void maskMode(boolean masked) { send(masked ? MASK_MODE_INTERRUPT : UNMASK_MODE_INTERRUPT); }
+    static void viewfinder(boolean on) { send(on ? VIEWFINDER_MODE : SETUP_MODE); }
 
     private static void send(int which) {
         int sent=ParallelJpeg.isp(which);

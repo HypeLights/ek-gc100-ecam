@@ -413,7 +413,7 @@ cleanup:
 #include "encode.h"
 #endif
 
-// Two fixed messages to the camera's image processor (0x1f on i2c-0), in the format of
+// Six fixed messages to the camera's image processor (0x1f on i2c-0), in the format of
 // Samsung's m9mo_write. The caller only picks one, so nothing else can ever be written.
 static long call3(long n,long a,long b,long c) {
     register long r7 __asm__("r7")=n, r0 __asm__("r0")=a, r1 __asm__("r1")=b, r2 __asm__("r2")=c;
@@ -421,11 +421,14 @@ static long call3(long n,long a,long b,long c) {
     return r0;
 }
 API(isp)(JNIEnv *e,jclass cls,jint which) {
-    static const unsigned char stabilize[5]={5,2,0x04,0x18,1}, transfer[5]={5,2,0x0c,0x09,2};
-    struct { unsigned short addr,flags,len; const unsigned char *data; } msg={0x1f,0,5,which==1?stabilize:transfer};
+    if (which<1 || which>6) return -1;
+    // 1 stabilizer on, 2 preview transfer, 3 and 4 mask and unmask the mode interrupt,
+    // 5 setup mode, 6 viewfinder mode.
+    static const unsigned char message[6][5]={{5,2,0x04,0x18,1},{5,2,0x0c,0x09,2},
+        {5,2,0x00,0x10,0xd8},{5,2,0x00,0x10,0xd9},{5,2,0x00,0x0b,1},{5,2,0x00,0x0b,2}};
+    struct { unsigned short addr,flags,len; const unsigned char *data; } msg={0x1f,0,5,message[which-1]};
     struct { void *list; unsigned count; } job={&msg,1};
     static const char bus[]="/dev/i2c-0";
-    if (which!=1 && which!=2) return -1;
     long fd=call3(5,(long)bus,2,0); // open, O_RDWR
     if (fd<0) return (jint)fd;
     long sent=call3(54,fd,0x0707,(long)&job); // ioctl, I2C_RDWR

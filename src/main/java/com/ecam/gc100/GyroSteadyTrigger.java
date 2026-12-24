@@ -43,6 +43,7 @@ public class GyroSteadyTrigger implements SensorEventListener {
     private volatile float currentDegPerSec = 0f;
     private float prevAx, prevAy, prevAz;
     private boolean hasPrevAcc = false;
+    private final RestBias rest=new RestBias();
     private String kind = "NONE";
 
     public GyroSteadyTrigger(Context ctx) {
@@ -132,7 +133,7 @@ public class GyroSteadyTrigger implements SensorEventListener {
         if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
             float gx = event.values[0], gy = event.values[1], gz = event.values[2];
             // rad/s -> deg/s
-            float mag = (float) (Math.sqrt(gx * gx + gy * gy + gz * gz) * 57.29578);
+            float mag = rest.rate(gx*57.29578f,gy*57.29578f,gz*57.29578f);
             currentDegPerSec = currentDegPerSec * 0.35f + mag * 0.65f;
         } else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
             float ax = event.values[0], ay = event.values[1], az = event.values[2];

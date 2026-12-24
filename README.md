@@ -4,13 +4,13 @@
 
 **New PC migration · 23 December 2026** — [Start here](START-HERE.md) · [Claude handoff](CLAUDE.md) · [Chat and screenshots](handoff/CONVERSATION.md) · [Version archive](handoff/history/README.md)
 
-**E-Cam Studio 12.3** installs as `com.ecam.studio` alongside the original `com.ecam.gc100` app. Studio has its own preferences, signing key and `DCIM/ECamStudio` album. The migration notes above document the older 11.3 release.
+**E-Cam Studio 12.4** installs as `com.ecam.studio` alongside the original `com.ecam.gc100` app. Studio has its own preferences, signing key and `DCIM/ECamStudio` album. The migration notes above document the older 11.3 release.
 
 **E-Cam lets a Samsung Galaxy Camera shoot 16 MP photos with a broken mechanical shutter.**
 
 This project started with a jammed zoom lens. The repair restored the zoom, but the shutter and aperture blades stayed open, washing out daylight shots. E-Cam switches the camera’s image processor to electronic rolling shutter just before each exposure.
 
-[v12.3 speed tests](docs/v12.3.md) · [v12.2 burst notes](docs/v12.2.md) · [v11.0 tests](docs/v11.0.md) · [v12.3 source](src/main/) · [Build](#build-on-windows) · [Camera safeguards](#camera-safeguards)
+[v12.4 zoom fixes](docs/v12.4.md) · [v12.3 speed tests](docs/v12.3.md) · [v12.2 burst notes](docs/v12.2.md) · [v11.0 tests](docs/v11.0.md) · [v12.4 source](src/main/) · [Build](#build-on-windows) · [Camera safeguards](#camera-safeguards)
 
 ## Shoot and review
 
@@ -74,7 +74,7 @@ Use Android Studio JBR, SDK Platform 36, Build Tools 36.0.0 and Zig 0.13.0. Set 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Studio.ps1
 ```
 
-This runs the offline tests and builds `dist/ECam-Studio-v12.3.apk`. The Studio key and Windows-protected password file live under `$HOME\E-Cam-private\keys`. Use `-CreateKey` only when starting a new signing identity. Keep both files outside Git. Windows ties the password file to this account on this computer. Back up the keystore and its password securely before migrating computers.
+This runs the offline tests and builds `dist/ECam-Studio-v12.4.apk`. The Studio key and Windows-protected password file live under `$HOME\E-Cam-private\keys`. Use `-CreateKey` only when starting a new signing identity. Keep both files outside Git. Windows ties the password file to this account on this computer. Back up the keystore and its password securely before migrating computers.
 
 Studio uses Atkinson Hyperlegible for controls. Personal Studio builds also use Gotham Medium for headings and film names when `$HOME\E-Cam-private\fonts\Gotham-Medium.otf` is present. Without that file they use Atkinson Hyperlegible Bold. Keep Gotham outside the repository and omit it from builds for distribution.
 
@@ -87,7 +87,7 @@ With a JDK on your PATH, run these from the repository root. The tests cover int
 
 ```powershell
 New-Item -ItemType Directory -Force build/test-classes
-javac -d build/test-classes src/main/java/com/ecam/gc100/FilmCube.java src/main/java/com/ecam/gc100/LaunchGate.java src/main/java/com/ecam/gc100/Horizon.java src/main/java/com/ecam/gc100/ExposurePlanner.java src/main/java/com/ecam/gc100/JpegMetadata.java src/main/java/com/ecam/gc100/DrivePolicy.java src/main/java/com/ecam/gc100/FrameClock.java tests/FilmCubeTest.java tests/LaunchGateTest.java tests/HorizonTest.java tests/ExposurePlannerTest.java tests/JpegMetadataTest.java tests/DrivePolicyTest.java tests/FrameClockTest.java
+javac -d build/test-classes src/main/java/com/ecam/gc100/FilmCube.java src/main/java/com/ecam/gc100/LaunchGate.java src/main/java/com/ecam/gc100/Horizon.java src/main/java/com/ecam/gc100/ExposurePlanner.java src/main/java/com/ecam/gc100/JpegMetadata.java src/main/java/com/ecam/gc100/DrivePolicy.java src/main/java/com/ecam/gc100/FrameClock.java src/main/java/com/ecam/gc100/RestBias.java tests/FilmCubeTest.java tests/LaunchGateTest.java tests/HorizonTest.java tests/ExposurePlannerTest.java tests/JpegMetadataTest.java tests/DrivePolicyTest.java tests/FrameClockTest.java tests/RestBiasTest.java
 java -cp build/test-classes com.ecam.gc100.FilmCubeTest
 java -cp build/test-classes com.ecam.gc100.LaunchGateTest
 java -cp build/test-classes com.ecam.gc100.HorizonTest
@@ -95,6 +95,7 @@ java -cp build/test-classes com.ecam.gc100.ExposurePlannerTest
 java -cp build/test-classes com.ecam.gc100.JpegMetadataTest
 java -cp build/test-classes com.ecam.gc100.DrivePolicyTest
 java -cp build/test-classes com.ecam.gc100.FrameClockTest
+java -cp build/test-classes com.ecam.gc100.RestBiasTest
 ```
 
 </details>

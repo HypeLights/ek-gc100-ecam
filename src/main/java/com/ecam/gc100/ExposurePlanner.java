@@ -11,6 +11,19 @@ final class ExposurePlanner {
     private static final double[] LONG={0,16,13,10,8,6,5,4,3.2,2.5,2,1.6,1.3,1,.8,.6,.5,.4};
     private static final int[] SHORT={3,4,5,6,8,10,13,15,20,25,30,40,50,60,80,100,125,160,200,250,320,400,500,640,800,1000,1250,1600,2000};
 
+    /**
+     * With 50 Hz flicker reduction the sensor shortens every exposure slower than 1/100 s to a
+     * multiple of 1/100 s. A planned 1/63 became 1/100, two thirds of a stop too dark. Returns the
+     * table speed that is at least as long as planned, or within a quarter stop of it, or 0 if the
+     * sensor keeps the planned one closely enough.
+     */
+    static int flickerSafe(double sec){
+        double steps=sec*100;
+        if(steps<=1+1e-6 || steps>3+1e-6)return 0;
+        int n=(int)Math.ceil(steps-.17);
+        return n<=1?100:n==2?50:30;
+    }
+
     static int floor(int idx,int mm){
         if(idx!=1)return FLOOR[idx];
         for(int d:STOPS)if(d>=Math.round(1.35*mm))return d;

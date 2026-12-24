@@ -27,6 +27,7 @@ final class SpeedLab {
     private final SecCameraBridge cam;
     private final SurfaceTexture surface;
     private boolean keep;
+    private int zoomTo;
     private volatile int frames;
     private final QuickBurst.Viewfinder finder=new QuickBurst.Viewfinder() {
         public int frames() { return frames; }
@@ -42,6 +43,7 @@ final class SpeedLab {
             cam=new SecCameraBridge();
             cam.open(0);
             SpeedLab lab=new SpeedLab(cam,surface);
+            lab.zoomTo=args.getInt("zoom",0);
             lab.preview();
             lab.keep=args.getBoolean("keep",false);
             int denom=args.getInt("denom",60),iso=args.getInt("iso",800);
@@ -95,6 +97,14 @@ final class SpeedLab {
         cam.startPreview();
         Thread.sleep(1500);
         superfine(true);
+        if (zoomTo>0) {
+            long limit=now()+6000;
+            cam.setZoomAction("optical-tele-start");
+            while (cam.getCurrentZoomLevel()<zoomTo && now()<limit) SystemClock.sleep(15);
+            cam.setZoomAction("zoom-stop");
+            Thread.sleep(1200);
+            Log.i(TAG,"zoom "+cam.getCurrentZoomLevel()+" mm "+cam.equivalentMm());
+        }
     }
 
     private static int hal(int denom) {
@@ -202,9 +212,10 @@ final class SpeedLab {
             clean(dir);
             final QuickBurst quick=new QuickBurst(cam,dir,finder);
             quick.startPercent=args.getInt("start",quick.startPercent);
+            quick.kickMs=args.getInt("kick",quick.kickMs);
             quick.releaseMs=args.getInt("release",quick.releaseMs);
             quick.againMs=args.getInt("again",quick.againMs);
-            quick.arm(hal(denom),denom,String.valueOf(Math.min(3200,iso)),iso>3200?6400:0,args.getBoolean("timed",true));
+            quick.arm(hal(denom),denom,String.valueOf(Math.min(3200,iso)),iso>3200?6400:0,args.getBoolean("timed",true),args.getBoolean("early",true) ? zoomTo : 0);
             // The odd step lands each start at a different point of the sensor's frame.
             Thread.sleep(args.getInt("settle",500)+r*7%34);
             final long t=now();
@@ -225,7 +236,7 @@ final class SpeedLab {
             long shown=now();
             int seen=this.frames;
             while (this.frames==seen && now()-shown<1000) SystemClock.sleep(2);
-            Log.i(TAG,"round "+r+" frames="+frames+" saved"+saved+" sensor="+sensor+" burstMs="+(back-t)+" disarm="+(disarmed-back)+" preview="+(shown-disarmed)+" first="+(now()-shown)+" liveMs="+(now()-t)+(back2live ? "" : " SLOW RESTART"));
+            Log.i(TAG,"round "+r+" frames="+frames+" saved"+saved+" sensor="+sensor+" burstMs="+(back-t)+" disarm="+(disarmed-back)+" preview="+(shown-disarmed)+" first="+(now()-shown)+" liveMs="+(now()-t)+" zoom="+cam.getCurrentZoomLevel()+(back2live ? "" : " SLOW RESTART"));
             String later=cam.imageTimeNum()+"/"+cam.imageTimeDen();
             if (!later.equals(sensor)) Log.i(TAG,"sensor time changed after restart "+sensor+" to "+later);
             if (count>=3) judge(r,dir);
