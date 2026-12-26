@@ -5,12 +5,16 @@ final class DrivePolicy {
     static final int QUICK=0, QUALITY=1, BURST=2;
     static final String[] LABELS={"Quick","Quality","Burst"};
     static final int BURST_FRAMES=12;
-    /** Quick needs the third frame to judge the first. See firstFrameGood. */
-    static final int QUICK_FRAMES=3;
+    /** Frames when the first needs checking: the third judges it. See firstFrameGood. */
+    static final int CHECKED_FRAMES=3;
+    /** Up to this speed the timed start is right 97 times in 100. See QuickBurst. */
+    private static final double FASTEST_SURE=1.0/1000;
     /** The ISP takes up a new exposure lock within about 100 ms. */
     static final int SETTLE_FRAMES=2;
     static final long SETTLE_MS=110, SETTLE_MAX_MS=500;
     private static final long FOCUS_MEMORY_MS=6000;
+    /** How long the camera must be still, and the lens stopped, before it focuses ahead of a press. */
+    static final long FOCUS_STILL_MS=300;
 
     /** The burst pipeline cannot expose for longer than one slow viewfinder frame. */
     static final int SLOWEST_DENOMINATOR=15;
@@ -21,24 +25,24 @@ final class DrivePolicy {
         return drive!=QUALITY && seconds>0 && seconds<=1.0/SLOWEST_DENOMINATOR+1e-6;
     }
 
-    /**
-     * Shutter denominator for a dim automatic scene, or 0 to keep the planned one. The first burst
-     * frame has either the locked exposure or the viewfinder's own, which is 0.7 stops below the
-     * planned one. Locking close to the viewfinder's makes both look alike, and 1/30 s is quicker.
-     * Leaving the exposure unlocked is no option: the ISP's automatic burst exposure is far too dark.
-     */
-    static int dimDenominator(int drive,boolean auto,double seconds) {
-        if (drive==QUALITY || !auto || seconds<=1.0/30+1e-6 || seconds>DARKEST_AUTO+1e-6) return 0;
-        double wanted=2/seconds; // One stop below the plan, 0.3 below the viewfinder.
-        return wanted>=27.5 ? 30 : wanted>=22.5 ? 25 : wanted>=17.5 ? 20 : SLOWEST_DENOMINATOR;
+    /** Automatic exposures between 1/30 and 1/8 s, which Plan.dim adapts to a burst. */
+    static boolean dim(int drive,boolean auto,double seconds) {
+        return drive!=QUALITY && auto && seconds>1.0/30+1e-6 && seconds<=DARKEST_AUTO+1e-6;
     }
 
+    /** One frame brings the live view back sooner. Very fast speeds need the third as a check. */
+    static int quickFrames(double seconds) { return seconds>=FASTEST_SURE-1e-9 ? 1 : CHECKED_FRAMES; }
+
     /**
-     * With automatic exposure both possible first frames suit the scene, so one frame is enough
-     * and the live view comes back sooner. Manual settings can be far from the viewfinder's, so
-     * they need the third frame. See firstFrameGood.
+     * How much brighter a photo is than planned, judged by its first small picture against the
+     * viewfinder just before. A start that missed its moment gives more than twice the light.
+     * Levels are linear averages, 0 to 1. @return the factor, or 1 when nothing is clearly wrong.
      */
-    static int quickFrames(boolean auto) { return auto ? 1 : QUICK_FRAMES; }
+    static double excess(double finder,double photo,double errorEv) {
+        if (finder<.002 || photo<=0 || Math.abs(errorEv)>1.5) return 1;
+        double factor=photo/(finder*Math.pow(2,errorEv));
+        return factor>1.75 && factor<8 ? Math.min(factor,3) : 1;
+    }
 
     /** True once a new exposure lock applies. The viewfinder fades more slowly, but the burst does not follow it. */
     static boolean settled(int frames,long elapsedMs) {
@@ -69,12 +73,21 @@ final class DrivePolicy {
     static boolean keepFrame(int index) { return index==1 || index>2; }
 
     /**
-     * A start that reaches the ISP late in a sensor frame gets about three times too much light in
-     * its first picture, at any shutter speed or ISO. QuickBurst times the start to avoid it. This
+     * A start that reaches the ISP at the wrong point of a sensor frame gets 2.2 times too much light
+     * in its first picture. QuickBurst times the start to avoid it. This
      * checks the result: the third picture is always back to normal, so the first is good only if
      * it is not clearly brighter. Values are mean levels, 0 to 255.
      */
     static boolean firstFrameGood(double first,double settled) { return first<=settled*1.10+2; }
+
+    /**
+     * Focus ahead of the press once per composition: after the lens stops or the camera comes to
+     * rest, never while it moves and never again until it has moved.
+     */
+    static boolean focusAhead(long now,long triedAt,int triedZoom,int zoom,long zoomMovedAt,long lastMotion,boolean sensing) {
+        if (!sensing || now-lastMotion<FOCUS_STILL_MS || now-zoomMovedAt<FOCUS_STILL_MS) return false;
+        return triedAt==0 || triedZoom!=zoom || lastMotion>triedAt || zoomMovedAt>triedAt;
+    }
 
     /** Reuse a recent focus while the camera has stayed still at the same focal length. */
     static boolean focusStillGood(long now,long focusedAt,int focusedZoom,int zoom,long lastMotion,boolean sensing) {

@@ -27,11 +27,11 @@ final class SpeedLab {
     private final SecCameraBridge cam;
     private final SurfaceTexture surface;
     private boolean keep;
-    private int zoomTo;
+    private int zoomTo, mains;
     private volatile int frames;
     private final QuickBurst.Viewfinder finder=new QuickBurst.Viewfinder() {
+        public void expectPhoto() {}
         public int frames() { return frames; }
-        public FrameClock clock() { return LabActivity.CLOCK; }
     };
 
     private SpeedLab(SecCameraBridge cam,SurfaceTexture surface) { this.cam=cam; this.surface=surface; }
@@ -44,6 +44,7 @@ final class SpeedLab {
             cam.open(0);
             SpeedLab lab=new SpeedLab(cam,surface);
             lab.zoomTo=args.getInt("zoom",0);
+            lab.mains=args.getInt("mains",0);
             lab.preview();
             lab.keep=args.getBoolean("keep",false);
             int denom=args.getInt("denom",60),iso=args.getInt("iso",800);
@@ -53,6 +54,15 @@ final class SpeedLab {
                 // Normal photos at known exposures, then bursts, to read a burst frame's real exposure.
                 for (int d:new int[]{200,100,50,25}) lab.shot("still 1/"+d+" iso 800",d,800,0);
                 for (int i:new int[]{200,800,3200}) { Log.i(TAG,"burst iso "+i); lab.bursts(args,100,i); }
+            }
+            else if ("list".equals(test)) {
+                // One session, many settings: "denom/iso/start, ..." with a burst of three for each.
+                for (String item:args.getString("list").split(",")) {
+                    String[] v=item.split("/");
+                    args.putInt("start",Integer.parseInt(v[2]));
+                    lab.bursts(args,Integer.parseInt(v[0]),Integer.parseInt(v[1]));
+                }
+                Log.i(TAG,"flicker register at the end "+cam.readIspReg(0x03,0x06));
             }
             else if ("mixed".equals(test)) {
                 // A still before any burst, then stills that each follow one.
@@ -97,6 +107,10 @@ final class SpeedLab {
         cam.startPreview();
         Thread.sleep(1500);
         superfine(true);
+        int flicker=cam.readIspReg(0x03,0x06);
+        if (mains>0) cam.writeIspReg(0x03,0x06,mains==60 ? 2 : 1);
+        Log.i(TAG,"rate register "+cam.readIspReg(0x03,0x0A)+" capture "+cam.readIspReg(0x03,0x0B));
+        Log.i(TAG,"flicker register "+flicker+" to "+cam.readIspReg(0x03,0x06));
         if (zoomTo>0) {
             long limit=now()+6000;
             cam.setZoomAction("optical-tele-start");
@@ -211,8 +225,9 @@ final class SpeedLab {
             File dir=new File(DIR,"burst/r"+r);
             clean(dir);
             final QuickBurst quick=new QuickBurst(cam,dir,finder);
-            quick.startPercent=args.getInt("start",quick.startPercent);
+            quick.startPercent=args.getInt("start",quick.startPercent)+r*args.getInt("step",0);
             quick.kickMs=args.getInt("kick",quick.kickMs);
+            quick.steadyRate=args.getBoolean("rate",true);
             quick.releaseMs=args.getInt("release",quick.releaseMs);
             quick.againMs=args.getInt("again",quick.againMs);
             quick.arm(hal(denom),denom,String.valueOf(Math.min(3200,iso)),iso>3200?6400:0,args.getBoolean("timed",true),args.getBoolean("early",true) ? zoomTo : 0);
@@ -239,7 +254,7 @@ final class SpeedLab {
             Log.i(TAG,"round "+r+" frames="+frames+" saved"+saved+" sensor="+sensor+" burstMs="+(back-t)+" disarm="+(disarmed-back)+" preview="+(shown-disarmed)+" first="+(now()-shown)+" liveMs="+(now()-t)+" zoom="+cam.getCurrentZoomLevel()+(back2live ? "" : " SLOW RESTART"));
             String later=cam.imageTimeNum()+"/"+cam.imageTimeDen();
             if (!later.equals(sensor)) Log.i(TAG,"sensor time changed after restart "+sensor+" to "+later);
-            if (count>=3) judge(r,dir);
+            if (count>=3) judge(r,dir,quick.startPercent,denom,iso);
             if (!sheets) clean(dir); // Long runs would fill the camera at 6 MB a round.
             Thread.sleep(args.getInt("gap",300));
         }
@@ -249,7 +264,7 @@ final class SpeedLab {
     }
 
     /** What the app would decide about this burst. */
-    private static void judge(int round,File dir) throws Exception {
+    private static void judge(int round,File dir,int start,int denom,int iso) throws Exception {
         double[] level={-1,-1,-1};
         long t=now();
         File[] files=dir.listFiles();
@@ -257,7 +272,7 @@ final class SpeedLab {
             int i=DrivePolicy.frameIndex(f.getName());
             if (i==1 || i==3) level[i-1]=ImageProcessor.brightness(ImageProcessor.readFile(f));
         }
-        Log.i(TAG,String.format(Locale.US,"level %d first=%.1f settled=%.1f keep=%d ms=%d",round,level[0],level[2],
+        Log.i(TAG,String.format(Locale.US,"level %d 1/%d iso %d start=%d first=%.1f settled=%.1f keep=%d ms=%d",round,denom,iso,start,level[0],level[2],
                 DrivePolicy.firstFrameGood(level[0],level[2]) ? 1 : 3,now()-t));
     }
 

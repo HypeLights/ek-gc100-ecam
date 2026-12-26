@@ -1,1 +1,1 @@
-{ global: Java_com_ecam_gc100_ParallelJpeg_*; local: *; };
+{ global: Java_com_ecam_gc100_ParallelJpeg_*; Java_com_ecam_gc100_Panorama_*; local: *; };

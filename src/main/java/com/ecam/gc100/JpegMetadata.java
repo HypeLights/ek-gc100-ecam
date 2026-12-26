@@ -163,6 +163,13 @@ final class JpegMetadata {
         return b;
     }
 
+    /** Marks a header from gradedHeader as the right way up, because the picture itself already is. */
+    static byte[] upright(byte[] app1) {
+        JpegMetadata m=new JpegMetadata(app1,10,app1.length);
+        for (int e : m.primary) if (m.u16(e)==0x112 && m.u16(e+2)==3) m.put16(app1,e+8,1);
+        return app1;
+    }
+
     /** Insert APP1 immediately after SOI, even when the encoder splits the marker. */
     static final class Splice extends OutputStream {
         private final OutputStream dest;

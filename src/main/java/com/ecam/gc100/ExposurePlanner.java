@@ -11,18 +11,34 @@ final class ExposurePlanner {
     private static final double[] LONG={0,16,13,10,8,6,5,4,3.2,2.5,2,1.6,1.3,1,.8,.6,.5,.4};
     private static final int[] SHORT={3,4,5,6,8,10,13,15,20,25,30,40,50,60,80,100,125,160,200,250,320,400,500,640,800,1000,1250,1600,2000};
 
-    /**
-     * With 50 Hz flicker reduction the sensor shortens every exposure slower than 1/100 s to a
-     * multiple of 1/100 s. A planned 1/63 became 1/100, two thirds of a stop too dark. Returns the
-     * table speed that is at least as long as planned, or within a quarter stop of it, or 0 if the
-     * sensor keeps the planned one closely enough.
-     */
-    static int flickerSafe(double sec){
-        double steps=sec*100;
-        if(steps<=1+1e-6 || steps>3+1e-6)return 0;
-        int n=(int)Math.ceil(steps-.17);
-        return n<=1?100:n==2?50:30;
+    /** Mains frequency where the photos are taken. Lamps flicker twice per cycle. */
+    static volatile int mains=50;
+
+    /** 60 Hz in North and Central America, northern South America and a few Asian countries. */
+    static int mainsAt(String zone,int offsetHours){
+        if(zone==null)zone="";
+        for(String z:new String[]{"Asia/Seoul","Asia/Taipei","Asia/Manila","Asia/Riyadh","Asia/Pyongyang"})if(z.equals(zone))return 60;
+        if(!zone.startsWith("America/") && !zone.startsWith("US/") && !zone.startsWith("Canada/") && !zone.startsWith("Pacific/Honolulu"))return 50;
+        for(String z:new String[]{"Buenos","Argentina","Santiago","Montevideo","Asuncion","La_Paz","Jamaica","Barbados","Martinique","Guadeloupe"})
+            if(zone.contains(z))return 50;
+        return offsetHours<=-3?60:50;
     }
+
+    /**
+     * With flicker reduction the sensor shortens every exposure slower than one lamp flash to a
+     * whole number of flashes, 1/100 s each at 50 Hz and 1/120 s at 60 Hz. A planned 1/63 became
+     * 1/100, two thirds of a stop too dark. Returns the table speed that is at least as long as
+     * planned, or within a quarter stop of it, or 0 if the sensor keeps the planned one.
+     */
+    static int flickerSafe(double sec,int mains){
+        double steps=sec*2*mains;
+        int[] safe=safeSpeeds(mains);
+        if(steps<=1+1e-6 || sec>1.0/30+1e-6)return 0;
+        int n=(int)Math.ceil(steps-.17);
+        return safe[Math.min(safe.length,Math.max(1,n))-1];
+    }
+
+    private static int[] safeSpeeds(int mains){return mains==60?new int[]{125,60,40,30}:new int[]{100,50,30};}
 
     static int floor(int idx,int mm){
         if(idx!=1)return FLOOR[idx];
@@ -71,6 +87,12 @@ final class ExposurePlanner {
             }
             return new Meter(sec,iso,iris,zoom,now);
         }
+        /** The same light through the lens at another focal length, until the camera has measured again. */
+        Meter at(int step){
+            if(step==zoom)return this;
+            double ratio=APERTURE[step]/APERTURE[zoom];
+            return new Meter(sec*ratio*ratio,iso,(float)(iris*ratio),step,at);
+        }
         boolean valid(int step,long now){
             return sec>0 && sec<=16 && iso>0 && zoom==step && now>=at && now-at<=3000;
         }
@@ -80,8 +102,10 @@ final class ExposurePlanner {
         final int iso,hal,denom;
         final double sec,errorEv;
         final boolean belowFloor;
-        Plan(int iso,int hal,int denom,double target,int floor){
-            this.iso=iso;this.hal=hal;this.denom=denom;
+        private final float gain; // Brightening when developing, for light the exposure could not collect.
+        Plan(int iso,int hal,int denom,double target,int floor){ this(iso,hal,denom,target,floor,1); }
+        private Plan(int iso,int hal,int denom,double target,int floor,float gain){
+            this.iso=iso;this.hal=hal;this.denom=denom;this.gain=gain;
             sec=denom>0?1.0/denom:hal<18?LONG[hal]:1.0/SHORT[hal-18];
             errorEv=target>0?Math.log(sec*hardwareIso()/target)/Math.log(2):0;
             belowFloor=floor>0 && sec*floor>1.001;
@@ -92,6 +116,48 @@ final class ExposurePlanner {
             while(SHORT[i]!=d)i++;
             return new Plan(iso,18+i,0,sec*hardwareIso()/Math.pow(2,errorEv),0);
         }
+        /** Another table speed with the ISO that keeps the brightness closest, never a higher one. */
+        Plan balanced(int d){
+            Plan best=at(d);
+            double target=sec*hardwareIso()/Math.pow(2,errorEv);
+            if(iso<=5000)for(int step:ISO)if(step>=100 && step<iso){
+                Plan p=new Plan(step,best.hal,best.denom,target,0);
+                if(Math.abs(p.errorEv)<Math.abs(best.errorEv)-.01)best=p;
+            }
+            return best;
+        }
+        /**
+         * The fast drives' version of an automatic exposure slower than 1/30 s. Bursts end at 1/15 s,
+         * and long lenses blur sooner. Only speeds the sensor keeps under lamps. Developing makes up
+         * for the missing light, up to a stop and a half.
+         */
+        Plan dim(int mm,int mains){
+            int slowest=mm<=35?15:mm<=64?20:30,best=30;
+            for(int d:mains==60?new int[]{20,15}:new int[]{25,20,15})
+                if(d>=slowest && Math.abs(Math.log(sec*d))<Math.abs(Math.log(sec*best)))best=d;
+            return at(best).leveled();
+        }
+        /**
+         * Shutter and ISO come in steps, and a dim scene can be out of reach. Developing makes up the
+         * difference, so photos of one scene match: up to a stop and a half brighter or half a stop darker.
+         */
+        Plan leveled(){
+            if(Math.abs(errorEv)<.04)return this;
+            return new Plan(iso,hal,denom,sec*hardwareIso()/Math.pow(2,errorEv),0,
+                    (float)Math.pow(2,Math.max(-.5,Math.min(1.5,-errorEv))/2.2));
+        }
+        /** The closest exposure the sensor really keeps under lamps. */
+        Plan flickerFree(int mains){
+            int d=flickerSafe(sec,mains);
+            if(d==0)return this;
+            Plan p=balanced(d);
+            // At the lowest ISO a longer speed can be clearly too bright. The next faster one is closer.
+            int faster=0;
+            for(int s:safeSpeeds(mains)){if(s==d)break;faster=s;}
+            if(p.errorEv<=.5 || faster==0)return p;
+            Plan q=at(faster);
+            return Math.abs(q.errorEv)<Math.abs(p.errorEv)?q:p;
+        }
         boolean same(Plan p){return p.iso==iso && p.hal==hal && p.denom==denom;}
         int hardwareIso(){return Math.min(5000,iso);}
         String isoText(){return iso>=10000?"H"+(iso/1000)+"K":String.valueOf(iso);}
@@ -101,7 +167,7 @@ final class ExposurePlanner {
             return (sec==(int)sec?String.valueOf((int)sec):String.valueOf(sec))+"\"";
         }
         int boost(){return iso>=5000?6400:0;}
-        float push(){return iso==20000?2.50f:iso==10000?1.65f:1f;}
+        float push(){return (iso==20000?2.50f:iso==10000?1.65f:1f)*gain;}
         int exif(){return iso>=10000?iso:0;}
     }
 
@@ -168,7 +234,7 @@ final class ExposurePlanner {
             // Where possible use the next native stop with the same exposure
             // budget. Never override a lock or invoke digital gain for this.
             double speed=selected/target;
-            if(dim(m) && floor>0 && speed>=59 && speed<=81 && selected<=1600 && selected*2<=ceiling)
+            if(dim(m) && floor>0 && speed>=(mains==60?62:59) && speed<=81 && selected<=1600 && selected*2<=ceiling)
                 selected*=2;
             if(selected/target>8000 && target*8000<100)selected=50;
         }
@@ -179,7 +245,10 @@ final class ExposurePlanner {
         // steps around that boundary, without crossing the requested floor.
         if(iso==0 && floor>0 && floor<=100 && dim(m)){
             double speed=1/t;
-            if(speed>100 && speed<=112)t=1.0/100;
+            if(mains==60){
+                if(speed>100 && speed<=132)t=1.0/125;
+                else if(floor<=60 && speed>54 && speed<62)t=1.0/60;
+            }else if(speed>100 && speed<=112)t=1.0/100;
             else if(speed>112 && speed<=132)t=1.0/125;
             else if(floor<=50 && speed>50 && speed<59)t=1.0/50;
         }

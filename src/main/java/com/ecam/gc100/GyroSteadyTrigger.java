@@ -37,6 +37,11 @@ public class GyroSteadyTrigger implements SensorEventListener {
         return registered && now-lastReadingMs<250 && now-lastMotionMs>500 && currentDegPerSec<5f;
     }
     long lastMotion() { return lastMotionMs; }
+    private static final long STILL_CHECK_MS=150;
+    private volatile Runnable still;
+    private long nextStillCheck;
+    /** Runs on the main thread a few times a second while the camera is not being moved. */
+    void whenStill(Runnable task) { still=task; }
     boolean sensing(long now) { return registered && lastReadingMs>0 && now-lastReadingMs<250; }
     static long budgetMs(int zoomStep) { return zoomStep>=7 ? 400L : 80L; }
 
@@ -127,6 +132,10 @@ public class GyroSteadyTrigger implements SensorEventListener {
             sampleNumber++;
             sampleLock.notifyAll();
         }
+        Runnable task=still;
+        if (task==null || lastReadingMs<nextStillCheck || lastReadingMs-lastMotionMs<DrivePolicy.FOCUS_STILL_MS) return;
+        nextStillCheck=lastReadingMs+STILL_CHECK_MS;
+        task.run();
     }
 
     private void updateMotion(SensorEvent event) {

@@ -54,12 +54,13 @@ public class FilmLooks {
     public static final String[] BW_TINT_LABELS = { "NEUT", "WARM", "COOL" };
     public static final String[] FRAME_LABELS = { "NONE", "WHITE", "BLACK" };
 
-    // 12-bit M-9MO Hardware Recipe Bases (stacked cleanly with user's custom 2D WB Shift!)
-    // Indexed by persistent look ID. Cube-based films use neutral ISP bases.
-    public static final int[] ISP_BASE_AB     = { 0, -2,  2,  3,  2,  1,  0, -3, 0, 0, 0, 0, 0 };
-    public static final int[] ISP_BASE_GM     = { 0,  1,  3,  1, -2, -1,  0,  2, 0, 0, 0, 0, 0 };
-    public static final int[] ISP_BASE_TONE   = { 3,  4,  4,  3,  2,  4,  5,  4, 3, 3, 3, 3, 3 };
-    public static final int[] ISP_BASE_CHROMA = { 3,  2,  3,  4,  3,  5,  3,  3, 3, 3, 3, 3, 3 };
+    // Use the same camera rendering for every thumbnail and shot. Let the
+    // software profile own the crossover, color and contrast. User WB shifts
+    // and the camera's dynamic range / sharpening settings still apply.
+    public static final int[] ISP_BASE_AB     = new int[LOOK_NAMES.length];
+    public static final int[] ISP_BASE_GM     = new int[LOOK_NAMES.length];
+    public static final int[] ISP_BASE_TONE   = { 3,3,3,3,3,3,3,3,3,3,3,3,3 };
+    public static final int[] ISP_BASE_CHROMA = { 3,3,3,3,3,3,3,3,3,3,3,3,3 };
 
     // Precomputed 256-entry filmic tone curves (keyed by [look][toneIdx 0..2]) — zero runtime float math!
     static final int[][][] TONE_LUTS = new int[8][3][256];
@@ -104,14 +105,15 @@ public class FilmLooks {
                     if (lift > 0f) {
                         y = lift + y * (1f - lift * 0.85f);
                     }
-                    TONE_LUTS[look][t][i] = clamp(Math.round(y * 255f));
+                    TONE_LUTS[look][t][i] = look==LOOK_STD && t==1 ? i : clamp(Math.round(y * 255f));
                 }
             }
         }
     }
 
     static int grainAmplitude(int look, int grain) {
-        return grain == 1 ? 14 : grain == 2 ? 28 : look == LOOK_ACROS ? 8 : 0;
+        if (FilmCube.uses(look)) return FilmCube.amplitude(look,grain);
+        return grain == 1 ? 9 : grain == 2 ? 18 : 0;
     }
 
     static int grainSeed(int look, int y) {
@@ -119,7 +121,7 @@ public class FilmLooks {
     }
 
     public static boolean needsCpuPass(int look, int grainLevel, int toneIdx, float nightGain) {
-        return look != LOOK_STD || grainLevel > 0 || toneIdx != 1 || nightGain > 1.01f;
+        return look != LOOK_STD || grainLevel > 0 || toneIdx != 1 || ImageProcessor.pushes(nightGain);
     }
 
     public static int[] nv21ToArgb(byte[] nv21, int width, int height) {
@@ -163,7 +165,10 @@ public class FilmLooks {
      */
     public static Bitmap buildHalationMap(Bitmap src, int look) {
         if (src == null || src.isRecycled() || !hasHalation(look)) return null;
-        final int mw = 160, mh = 120;
+        // Long panoramas get a longer map, so the glow stays round.
+        final float aspect=src.getWidth()/(float)src.getHeight();
+        final int mw=aspect>2 ? Math.min(960,Math.round(120*aspect)) : 160;
+        final int mh=aspect<.7f ? Math.min(960,Math.round(160/aspect)) : 120;
         Bitmap tiny = Bitmap.createScaledBitmap(src, mw, mh, true);
         int[] px = new int[mw * mh];
         tiny.getPixels(px, 0, mw, 0, 0, mw, mh);
@@ -305,14 +310,14 @@ public class FilmLooks {
     // Generate the preview from the save kernel. Grain and spatial bloom are
     // applied after interpolation, never baked into individual lattice points.
     static int[] previewTable(int look,int tone,int tint,boolean grainEnabled,float gain) {
-        if (FilmCube.uses(look) && gain<=1.01f) return FilmCube.table(look,tone);
+        if (FilmCube.uses(look) && !ImageProcessor.pushes(gain)) return FilmCube.table(look,tone);
         int[] colors=new int[FilmCube.SIZE];
         int n=0;
         for (int b=0;b<17;b++) for (int g=0;g<17;g++) for (int r=0;r<17;r++)
             colors[n++]=0xff000000|(Math.min(255,r*16)<<16)|(Math.min(255,g*16)<<8)|Math.min(255,b*16);
         if (needsCpuPass(look,grainEnabled?1:0,tone,gain)) {
-            int[] push=gain>1.01f ? ImageProcessor.buildFilmicPushLut(gain) : null;
-            grade(colors,289,17,0,look,0,tone,push,gain>2f?200:push==null?256:225,tint,false);
+            int[] push=ImageProcessor.pushes(gain) ? ImageProcessor.buildFilmicPushLut(gain) : null;
+            grade(colors,289,17,0,look,0,tone,push,ImageProcessor.chromaKeep(gain),tint,false);
         }
         return colors;
     }
@@ -360,99 +365,6 @@ public class FilmLooks {
                 r = lut[r];
                 g = lut[g];
                 b = lut[b];
-            } else if (lk == LOOK_CHROME) {
-                // Fuji Classic Chrome: muted greens/cyans, Color Chrome depth, cool slate shadows, warm cream highlights
-                int l = (77 * r + 150 * g + 29 * b) >> 8;
-                int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-                int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-                int chroma = mx - mn;
-                // Color Chrome Effect: deepen luminance slightly on dense saturated colors
-                int cce = (chroma * 28) >> 8;
-                // Cross-channel green restraint (Fuji Chrome shifts bright greens gently toward olive/slate)
-                int nr = l + (((r - l) * 212) >> 8) - cce;
-                int ng = l + (((g - l) * 184) >> 8) - cce;
-                int nb = l + (((b - l) * 218) >> 8) - (cce >> 1);
-                // Split tone: cool slate-blue shadows, warm neutral-cream highlights
-                if (l < 112) {
-                    int t = 112 - l;
-                    nr -= (t * 14) >> 8;
-                    nb += (t * 24) >> 8;
-                } else if (l > 144) {
-                    int t = l - 144;
-                    nr += (t * 16) >> 8;
-                    ng += (t * 8) >> 8;
-                    nb -= (t * 14) >> 8;
-                }
-                r = lut[clamp(nr)];
-                g = lut[clamp(ng)];
-                b = lut[clamp(nb)];
-            } else if (lk == LOOK_CLNEG) {
-                // Fuji Classic Negative (Superia 400): iconic cyan-green shadows, warm copper-red midtones/highs, CCE
-                int l = (77 * r + 150 * g + 29 * b) >> 8;
-                int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-                int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-                int cce = ((mx - mn) * 24) >> 8;
-                // Cross-channel Superia matrix: subtle warmth into reds, cool teal pull in greens/blues
-                int nr = ((r * 272 + g * 8 - b * 12) >> 8) - (cce >> 1);
-                int ng = ((r * 4 + g * 246 + b * 6) >> 8) - cce;
-                int nb = ((b * 234 + g * 12) >> 8) - cce;
-                if (l < 120) {
-                    int t = 120 - l;
-                    nr -= (t * 22) >> 8;
-                    ng += (t * 28) >> 8;
-                    nb += (t * 34) >> 8;
-                } else {
-                    int t = l - 120;
-                    nr += (t * 26) >> 8;
-                    ng += (t * 4) >> 8;
-                    nb -= (t * 26) >> 8;
-                }
-                r = lut[clamp(nr)];
-                g = lut[clamp(ng)];
-                b = lut[clamp(nb)];
-            } else if (lk == LOOK_NOSTNEG) {
-                // Fuji Nostalgic Negative / Kodachrome Amber: glowing golden highlights, warm terracotta reds, soft teal sky
-                int l = (77 * r + 150 * g + 29 * b) >> 8;
-                int nr = (r * 274 + g * 10 - b * 8) >> 8;
-                int ng = (r * 10 + g * 252 - b * 4) >> 8;
-                int nb = (b * 226 + g * 10 + 14) >> 8;
-                if (l > 118) {
-                    int t = l - 118;
-                    nr += (t * 28) >> 8;
-                    ng += (t * 14) >> 8;
-                    nb -= (t * 22) >> 8;
-                } else {
-                    int t = 118 - l;
-                    nr += (t * 8) >> 8;
-                    nb += (t * 12) >> 8;
-                }
-                r = lut[clamp(nr)];
-                g = lut[clamp(ng)];
-                b = lut[clamp(nb)];
-            } else if (lk == LOOK_REALA) {
-                // Fuji Reala Ace / Portra 400: airy natural skin tones, delicate pastel contrast
-                int l = (77 * r + 150 * g + 29 * b) >> 8;
-                int nr = l + (((r - l) * 236) >> 8);
-                int ng = l + (((g - l) * 230) >> 8);
-                int nb = l + (((b - l) * 228) >> 8);
-                nr = ((nr * 264) >> 8) + 5;
-                ng = ((ng * 258) >> 8) + 4;
-                nb = ((nb * 250) >> 8) + 4;
-                r = lut[clamp(nr)];
-                g = lut[clamp(ng)];
-                b = lut[clamp(nb)];
-            } else if (lk == LOOK_VELVIA) {
-                // Fuji Velvia 50 Slide: lush emerald greens, deep cobalt skies + Color Chrome depth protection
-                int l = (77 * r + 150 * g + 29 * b) >> 8;
-                int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-                int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-                int cce = ((mx - mn) * 34) >> 8;
-                int nr = l + (((r - l) * 316) >> 8) - cce;
-                int ng = l + (((g - l) * 310) >> 8) - (cce >> 1);
-                int nb = l + (((b - l) * 324) >> 8) - cce;
-                r = lut[clamp(nr)];
-                g = lut[clamp(ng)];
-                b = lut[clamp(nb)];
             } else if (lk == LOOK_ACROS) {
                 // Fuji Acros+R B&W: dramatic Red-filter luminance + optional Fujifilm Warm Sepia / Cool Selenium toning!
                 int l = (128 * r + 102 * g + 26 * b) >> 8;
@@ -470,24 +382,6 @@ public class FilmLooks {
                 } else {
                     r = v; g = v; b = v;
                 }
-            } else if (lk == LOOK_800T) {
-                // CineStill 800T Tungsten: cool cyan-teal shadows, warm sodium-amber highlights
-                int l = (77 * r + 150 * g + 29 * b) >> 8;
-                int nr = r, ng = g, nb = b;
-                if (l < 128) {
-                    int t = 128 - l;
-                    nr -= (t * 32) >> 8;
-                    ng += (t * 14) >> 8;
-                    nb += (t * 48) >> 8;
-                } else {
-                    int t = l - 128;
-                    nr += (t * 48) >> 8;
-                    ng += (t * 16) >> 8;
-                    nb -= (t * 32) >> 8;
-                }
-                r = lut[clamp(nr)];
-                g = lut[clamp(ng)];
-                b = lut[clamp(nb)];
             }
 
             // Organic Luminance-Weighted Monochrome Silver-Halide Film Grain

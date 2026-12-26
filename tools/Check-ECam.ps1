@@ -17,16 +17,17 @@ Push-Location -LiteralPath $root
 try {
     $out = Join-Path $root 'build\host-check'
     New-Item -ItemType Directory -Path $out -Force | Out-Null
-    $suites = 'FilmCube','LaunchGate','Horizon','ExposurePlanner','JpegMetadata','DrivePolicy','FrameClock','RestBias'
+    $suites = 'FilmCube','LaunchGate','Horizon','ExposurePlanner','JpegMetadata','DrivePolicy','FrameClock','RestBias','FinderTools','AimGuide'
     $sources = foreach ($name in $suites) {
         "src/main/java/com/ecam/gc100/$name.java"
         "tests/$($name)Test.java"
     }
+    $sources += 'src/main/java/com/ecam/gc100/Stitch.java' # AimGuide turns the same way as the joining.
     Invoke-CheckedProcess 'javac.exe' (@('-encoding','UTF-8','-d',$out) + $sources)
     foreach ($name in $suites) {
         Invoke-CheckedProcess 'java.exe' @('-cp',$out,"com.ecam.gc100.$($name)Test")
     }
-    Write-Host 'Eight host suites passed.'
+    Write-Host "$($suites.Count) host suites passed."
     if (!$Build) { return }
     $sdk = "$env:LOCALAPPDATA\Android\Sdk"
     if ($env:ECAM_SDK) { $sdk = $env:ECAM_SDK }

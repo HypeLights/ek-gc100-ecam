@@ -65,7 +65,7 @@ final class StripGrader {
 
     static synchronized boolean tryGrade(Context ctx, Bitmap bitmap, int look, int grain,
                                          int tone, int[] push, int keep, int bwTint) {
-        if (disabled || ctx == null || bitmap.getHeight()<512 || look<0 || look>=8
+        if (disabled || ctx == null || bitmap.getHeight()<512 || FilmCube.uses(look) || look<0 || look>=8
                 || tone<0 || tone>=3) return false;
         int w = bitmap.getWidth();
         try {

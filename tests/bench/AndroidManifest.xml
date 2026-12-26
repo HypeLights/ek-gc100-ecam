@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ecam.studiobench">
+  <uses-sdk android:minSdkVersion="16" android:targetSdkVersion="16" />
+  <instrumentation android:name="com.ecam.gc100.SaveBench" android:targetPackage="com.ecam.studio" />
+  <instrumentation android:name="com.ecam.gc100.PanoramaBench" android:targetPackage="com.ecam.studio" />
+  <instrumentation android:name="com.ecam.gc100.PanoramaDrive" android:targetPackage="com.ecam.studio" />
+  <application android:hasCode="true" />
+</manifest>

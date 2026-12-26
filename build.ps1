@@ -25,7 +25,7 @@ $name = 'GC100-ECam-v12.0'
 $pass = 'pass:android'
 if ($Studio) {
     $manifest = "$proj\src\studio\AndroidManifest.xml"
-    $name = 'ECam-Studio-v12.4'
+    $name = 'ECam-Studio-v15.1'
     $pass = 'env:ECAM_STUDIO_PASS'
     if (!$env:ECAM_KEYSTORE -or !$env:ECAM_STUDIO_PASS) { throw 'Use tools\Build-Studio.ps1 with the Studio key.' }
 }

@@ -20,11 +20,52 @@ final class ParallelJpeg {
     static native int isp(int which);
     /** Occupies the ISP bus with one harmless read of this many bytes. Returns 2 when done. */
     static native int ispHold(int bytes);
+    /** Occupies the bus between two times in microseconds, without their top bits. Returns how late it ended, or -100000000. */
+    static native int ispHoldUntil(int from,int to);
+    /** Waits for the kernel to receive the next viewfinder frame. Returns when, in microseconds without the top bits, or -1 if unknown. */
+    static native int frameDone(int limitMillis);
     /** Bit 0 while ispHold occupies the bus, bit 1 while ispAsk waits for it. */
     static native int ispState();
     /** Waits for ispHold to begin, then for waitMicros, and requests register 0B:00 without collecting the answer. Returns 1 when sent. */
     static native int ispAsk(int waitMicros);
+    /** Bounds of the 24 strips, then of the 432 unit rows. Zero for any other layout. */
     private static native int offsets(byte[] src,int[] ranges);
+    /** Decodes, grades and encodes one strip in a single pass. Zero means the older route must do it. */
+    private static native int develop(byte[] jpeg,int[] ranges,int strip,int[] config,int[] seeds,int[] cube,byte[] noise,
+            byte[] header,byte[] out,int[] meta,int[] small,int[] check,int[] guide,int strength);
+    private static native int colorSourcePixels(int[] rgb);
+    private static native int colorGuide(int[] source,int[] guide,int start,int end);
+
+    private static native int sampleGuide(byte[] jpeg,int[] ranges,int[] rgb,int start,int end);
+
+    // Separate passes with a barrier. The second pass needs neighboring rows.
+    private static boolean guidePass(ExecutorService pool,final Frame frame,final int[] source,final int[] guide) {
+        if (frame==null && colorSourcePixels(source)==0) return false;
+        Tile[] jobs=new Tile[WORKERS];
+        try {
+            for (int i=0;i<WORKERS;i++) {
+                final int start=i*SMALL_H/WORKERS,end=(i+1)*SMALL_H/WORKERS;
+                jobs[i]=new Tile() {
+                    @Override public void run() {
+                        int ok=frame==null ? colorGuide(source,guide,start,end)
+                                : sampleGuide(frame.jpeg,frame.ranges,source,start,end);
+                        if (ok==0) throw new IllegalStateException("Guide");
+                    }
+                };
+                jobs[i].submit(pool);
+            }
+            for (Tile job:jobs) job.await();
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG,"Retrying guide",e);
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+        } finally {
+            for (Tile job:jobs) if (job!=null) job.close();
+        }
+        return frame==null && colorGuide(source,guide,0,SMALL_H)!=0;
+    }
+    private static native int cleanTile(Bitmap tile,int y,int[] guide,int strength);
+    private static native int level(byte[] jpeg,int[] ranges);
     private static native int analyze(byte[] jpeg,int length,int[] info);
     private static native int join(byte[] jpeg,int length,int[] info,int[] carry,byte[] out,boolean last);
     private static boolean loaded, disabled;
@@ -76,19 +117,50 @@ final class ParallelJpeg {
 
     private static native int grade(Bitmap tile,int[] config,int[] seeds,int startY,int[] cube,byte[] noise);
 
+    private static native int packCube(int[] source,int[] packed);
+    // FilmCube tables are immutable. Keep just the last expanded table.
+    private static int[] lastCube,lastPacked;
+    private static synchronized int[] packed(int[] cube) {
+        if (cube==null) return null;
+        if (cube!=lastCube) {
+            int[] table=new int[4096*8*4];
+            if (packCube(cube,table)==0) throw new IllegalStateException("Film table");
+            lastPacked=table;
+            lastCube=cube;
+        }
+        return lastPacked;
+    }
+
     /** Match the original four bands and 128-row grain resets, even inside a tile. */
     static final class Recipe {
         final int[] config=new int[774], seeds=new int[HEIGHT];
         final int look,grain,tone,keep,bwTint;
-        final int[] push, cube;
+        final int[] push, cube, fullCube;
         final byte[] noise;
         volatile Bitmap halationMap;
+        int[] guide;
+        Guide scratch;
+        int strength;
+        void prepareGuide(Frame frame,ExecutorService pool,int iso) {
+            if (iso<800 || headroom()<48) return;
+            try {
+                scratch=borrowGuide();
+                if (!scratch.read(frame,pool)) return;
+                if (!guidePass(pool,null,scratch.rgb,scratch.map)) return;
+                strength=iso>=3200 ? 124 : iso>=1600 ? 108 : 80;
+                guide=scratch.map;
+                if (FilmLooks.hasHalation(look)) halationMap=FilmLooks.buildHalationMap(scratch.small,look);
+            } catch (OutOfMemoryError e) {
+                Log.w(TAG,"Skipping extra color cleanup under memory pressure");
+            }
+        }
         Recipe(int look,int grain,int tone,int[] push,int keep) {
             this(look,grain,tone,push,keep,0);
         }
         Recipe(int look,int grain,int tone,int[] push,int keep,int bwTint) {
             this.look=look; this.grain=grain; this.tone=tone; this.push=push; this.keep=keep; this.bwTint=bwTint;
             cube=FilmCube.uses(look)?FilmCube.table(look,tone):null;
+            fullCube=packed(cube);
             noise=cube!=null?FilmCube.noise:null;
             StripGrader.configure(config,WIDTH,look,grain,tone,push,keep,bwTint);
             int mul=1, add=0;
@@ -101,6 +173,14 @@ final class ParallelJpeg {
                     seed=seed*mul+add;
                 }
             }
+        }
+        // The one-pass encoder overwrites every pixel after guide use ends.
+        Bitmap reusableThumb() { return guide==null ? null : scratch.small; }
+
+        Bitmap corner(Frame frame,ExecutorService pool) {
+            if (guide==null) return frame.preview(pool,true);
+            // Same 2:1 bilinear reduction as Frame.preview, without a second decode.
+            return Bitmap.createScaledBitmap(scratch.small,288,216,true);
         }
         void preview(Bitmap small) {
             if (FilmLooks.hasHalation(look) && halationMap == null) {
@@ -117,13 +197,15 @@ final class ParallelJpeg {
             if (halationMap != null) FilmLooks.applyHalationToBitmap(small, 0, small.getHeight(), halationMap);
         }
         void apply(Bitmap tile,int y) {
+            if (guide!=null && cleanTile(tile,y,guide,strength)==0)
+                throw new IllegalStateException("Cannot clean tile");
             int[] check=null;
             if (y==0) {
                 check=new int[WIDTH];
                 tile.getPixels(check,0,WIDTH,0,0,WIDTH,1);
                 FilmLooks.applyRecipeBand(check,WIDTH,1,0,look,grain,tone,push,keep,bwTint);
             }
-            if (grade(tile,config,seeds,y,cube,noise)==0) throw new IllegalStateException("Cannot grade tile");
+            if (grade(tile,config,seeds,y,fullCube,noise)==0) throw new IllegalStateException("Cannot grade tile");
             if (check!=null) {
                 int[] actual=new int[WIDTH];
                 tile.getPixels(actual,0,WIDTH,0,0,WIDTH,1);
@@ -132,17 +214,39 @@ final class ParallelJpeg {
             Bitmap hm = halationMap;
             if (hm != null) FilmLooks.applyHalationToBitmap(tile, y, HEIGHT, hm);
         }
+        /** Compares the native colors of the first row with the Java recipe. First row before, then after. */
+        void verify(int[] rows) {
+            int[] want=java.util.Arrays.copyOf(rows,WIDTH);
+            FilmLooks.applyRecipeBand(want,WIDTH,1,0,look,grain,tone,push,keep,bwTint);
+            for (int i=0;i<WIDTH;i++) if (want[i]!=rows[WIDTH+i]) throw new IllegalStateException("Native recipe mismatch");
+        }
         void close() {
             Bitmap hm = halationMap;
             halationMap = null;
+            guide=null;
+            if (scratch!=null) retainGuide(scratch);
+            scratch=null;
             if (hm != null && !hm.isRecycled()) hm.recycle();
         }
     }
 
+    /** A film recipe for a picture of any size. The glow is left to the caller. */
+    static Panorama.Film film(int look,int grain,int tone,int tint,float gain,int rows) {
+        Recipe r=new Recipe(look,grain,tone,ImageProcessor.pushes(gain) ? ImageProcessor.buildFilmicPushLut(gain) : null,ImageProcessor.chromaKeep(gain),tint);
+        Panorama.Film f=new Panorama.Film();
+        f.config=r.config;
+        f.cube=r.fullCube;
+        f.noise=r.noise;
+        f.seeds=new int[rows];
+        for (int y=0;y<rows;y++) f.seeds[y]=r.seeds[y%HEIGHT];
+        return f;
+    }
+
     static final class Frame {
         final byte[] jpeg;
-        final int[] ranges=new int[INTERVALS+2];
+        final int[] ranges=new int[INTERVALS+2+HEIGHT/8+1];
         int maxTile;
+        volatile boolean onePass=true;
         Frame(byte[] jpeg) { this.jpeg=jpeg; }
         int capacity(int step) {
             int size=0;
@@ -171,24 +275,28 @@ final class ParallelJpeg {
             return b;
         }
         Bitmap preview(ExecutorService pool,boolean graded) {
+            return preview(pool,graded,null);
+        }
+        Bitmap preview(ExecutorService pool,boolean graded,final Guide scratch) {
             final int step=INTERVALS/WORKERS;
             final int size=capacity(step);
             if (size>3*1024*1024) return null;
-            final Bitmap.Config config=graded?Bitmap.Config.ARGB_8888:Bitmap.Config.RGB_565;
+            final Bitmap.Config config=graded || scratch!=null ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
             Tile[] jobs=new Tile[WORKERS];
             Bitmap small=null;
             try {
                 for (int i=0;i<WORKERS;i++) {
                     final int index=i*step;
+                    final byte[] input=scratch==null ? null : scratch.input(i,size);
                     jobs[i]=new Tile() {
                         @Override public void run() {
-                            bitmap=read(new byte[size],index,step,8,config,null);
+                            bitmap=read(input==null ? new byte[size] : input,index,step,8,config,null);
                         }
                     };
                     jobs[i].submit(pool);
                 }
                 int w=graded?288:576,h=graded?54:108;
-                small=Bitmap.createBitmap(w,h*WORKERS,config);
+                small=scratch==null ? Bitmap.createBitmap(w,h*WORKERS,config) : scratch.small;
                 Canvas c=new Canvas(small);
                 android.graphics.Paint filter=new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
                 for (int i=0;i<WORKERS;i++) {
@@ -203,9 +311,24 @@ final class ParallelJpeg {
                 return null;
             } finally {
                 for (Tile t:jobs) if (t!=null) t.close();
-                if (small!=null) small.recycle();
+                if (small!=null && scratch==null) small.recycle();
             }
         }
+    }
+
+    /** Width and height of the small copy that a one-pass encode leaves in its sidecar. */
+    static final int SMALL_W=WIDTH/8, SMALL_H=HEIGHT/8;
+
+    /** One pass needs the device's own JPEG header, learned in prepare(), and no light spreading between pixels. */
+    static boolean onePass(Frame frame,Recipe recipe) {
+        return profile!=null && frame.onePass && !FilmLooks.hasHalation(recipe.look);
+    }
+
+    /** Mean brightness, 0 to 255, or -1. Takes about 15 ms. */
+    static double brightness(byte[] jpeg) {
+        Frame frame=open(jpeg);
+        int level=frame==null ? -1 : level(jpeg,frame.ranges);
+        return level<0 ? -1 : level/16.0;
     }
 
     static Frame open(byte[] jpeg) {
@@ -256,8 +379,32 @@ final class ParallelJpeg {
         Frame frame;
         byte[] input;
         int y;
+        int[] small;
+        byte[] joined;
+        boolean direct;
         long decodeMs,gradeMs,compressMs;
         @Override public void run() {
+            direct=onePass(frame,recipe) && develop();
+            if (!direct) unpack();
+        }
+        private boolean develop() {
+            long t=android.os.SystemClock.elapsedRealtime();
+            if (small==null) small=new int[SMALL_W*ROWS/8];
+            int[] check=y==0 ? new int[2*WIDTH] : null;
+            Profile verified=profile;
+            info[1]=verified.heightOffset;
+            data.size=ParallelJpeg.develop(frame.jpeg,frame.ranges,y/ROWS,recipe.config,recipe.seeds,recipe.fullCube,recipe.noise,
+                    verified.header,data.bytes,info,small,check,recipe.guide,recipe.strength);
+            if (data.size<=0) {
+                if (frame.onePass) Log.w(TAG,"One pass failed at row "+y);
+                frame.onePass=false;
+                return false;
+            }
+            if (check!=null) recipe.verify(check);
+            decodeMs=gradeMs=0; compressMs=android.os.SystemClock.elapsedRealtime()-t;
+            return true;
+        }
+        private void unpack() {
             if (input==null || input.length<frame.maxTile) input=new byte[Math.max(512*1024,frame.maxTile)];
             long t=android.os.SystemClock.elapsedRealtime();
             bitmap=frame.read(input,y/ROWS,1,1,Bitmap.Config.ARGB_8888,bitmap);
@@ -301,11 +448,53 @@ final class ParallelJpeg {
     // No JPEG, activity or recipe references survive the call. Reuse buffers
     // only during a shooting sequence, releasing them on idle or memory pressure.
     private static final android.os.Handler idle=new android.os.Handler(android.os.Looper.getMainLooper());
+    // Exclusive until all strips finish. Never keep frame or recipe references.
+    private static final class Guide {
+        final int[] rgb=new int[SMALL_W*SMALL_H],map=new int[rgb.length];
+        final Bitmap small=Bitmap.createBitmap(SMALL_W,SMALL_H,Bitmap.Config.ARGB_8888);
+        final byte[][] inputs=new byte[WORKERS][];
+        byte[] input(int i,int size) {
+            // Don't retain unusually large input tiles across a sequence.
+            if (size>1536*1024) return null;
+            if (inputs[i]==null || inputs[i].length<size)
+                inputs[i]=new byte[(size+262143)&~262143];
+            return inputs[i];
+        }
+        boolean read(Frame frame,ExecutorService pool) {
+            if (guidePass(pool,frame,rgb,null)) {
+                small.setPixels(rgb,0,SMALL_W,0,0,SMALL_W,SMALL_H);
+                return true;
+            }
+            if (frame.preview(pool,false,this)==null) return false;
+            small.getPixels(rgb,0,SMALL_W,0,0,SMALL_W,SMALL_H);
+            return true;
+        }
+    }
+    private static Guide guideCache;
+    private static Guide borrowGuide() {
+        synchronized (ParallelJpeg.class) {
+            Guide old=guideCache;
+            guideCache=null;
+            if (old!=null) return old;
+        }
+        return new Guide();
+    }
+    private static synchronized void retainGuide(Guide guide) {
+        if (guideCache==null && headroom()>80) {
+            guideCache=guide;
+            idle.removeCallbacks(trim);
+            idle.postDelayed(trim,RETAIN_MS);
+        } else guide.small.recycle();
+    }
     private static Encoder[] cache;
+    // Cover composition and the first press without keeping buffers through idle.
+    private static final int RETAIN_MS=60000;
     private static final Runnable trim=new Runnable() {
         public void run() { release(); }
     };
     static synchronized void release() {
+        if (guideCache!=null) guideCache.small.recycle();
+        guideCache=null;
         if (cache!=null) for (Encoder e:cache) if (e!=null) e.close();
         cache=null;
     }
@@ -323,7 +512,7 @@ final class ParallelJpeg {
     private static synchronized void retain(Encoder[] slots) {
         release();
         cache=slots;
-        idle.postDelayed(trim,15000);
+        idle.postDelayed(trim,RETAIN_MS);
     }
 
     // Called on the serial save executor during 16MP readout. Never block
@@ -336,13 +525,21 @@ final class ParallelJpeg {
         try {
             for (int i=0;i<slots.length;i++) {
                 Encoder e=slots[i]=new Encoder();
+                if (i==0) e.joined=new byte[2*1024*1024];
+                e.small=new int[SMALL_W*ROWS/8];
+                if (profile!=null) continue;
                 e.input=new byte[512*1024];
                 e.bitmap=Bitmap.createBitmap(WIDTH,ROWS,Bitmap.Config.ARGB_8888);
                 e.bitmap.setHasAlpha(false);
-                if (i==0 && profile==null && !incompatible && pattern(e.bitmap)!=0) e.compress();
+                if (i==0 && !incompatible && pattern(e.bitmap)!=0) e.compress();
+                if (profile!=null) { e.bitmap.recycle(); e.bitmap=null; e.input=null; } // One pass needs neither.
             }
             retain(slots);
             slots=null;
+            if (headroom()>112) {
+                Guide guide=borrowGuide();
+                retainGuide(guide);
+            }
             Log.i(TAG,"Prepared save buffers in "+(android.os.SystemClock.elapsedRealtime()-start)+"ms");
         } catch (Throwable err) {
             Log.w(TAG,"Skipping codec preparation",err);
@@ -359,7 +556,9 @@ final class ParallelJpeg {
         long dec=0,grade=0,compress=0,joining=0;
         try {
             int[] carry=new int[5];
-            byte[] out=new byte[2*1024*1024], header=null;
+            if (slots[0]==null) slots[0]=new Encoder();
+            if (slots[0].joined==null) slots[0].joined=new byte[2*1024*1024];
+            byte[] out=slots[0].joined, header=null;
             int count=HEIGHT/ROWS;
             for (int i=0;i<count+slots.length;i++) {
                 int slot=i%slots.length;
@@ -368,8 +567,9 @@ final class ParallelJpeg {
                 if (i>=slots.length) {
                     e.await();
                     dec+=e.decodeMs; grade+=e.gradeMs; compress+=e.compressMs;
-                    int top=(i-slots.length)*20;
-                    thumb.drawBitmap(e.bitmap,null,new Rect(0,top,640,top+20),filter);
+                    int part=sidecar.getHeight()/count,top=(i-slots.length)*part;
+                    if (!e.direct) thumb.drawBitmap(e.bitmap,null,new Rect(0,top,sidecar.getWidth(),top+part),filter);
+                    else sidecar.setPixels(e.small,0,SMALL_W,0,top,SMALL_W,part);
                     byte[] b=e.data.bytes;
                     if (header==null) {
                         header=new byte[e.info[0]];
@@ -399,7 +599,7 @@ final class ParallelJpeg {
             }
             dest.write(255);
             dest.write(217);
-            Log.i(TAG,"worker sums slots="+slots.length+" native="+(profile!=null)+" decode="+dec+" grade="+grade+" compress="+compress+" serialJoin="+joining);
+            Log.i(TAG,"worker sums onePass="+onePass(frame,recipe)+" slots="+slots.length+" native="+(profile!=null)+" decode="+dec+" grade="+grade+" compress="+compress+" serialJoin="+joining);
             ok=true;
         } finally {
             for (Encoder e:slots) if (e!=null) {

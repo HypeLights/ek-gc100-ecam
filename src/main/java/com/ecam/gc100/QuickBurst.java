@@ -32,7 +32,8 @@ final class QuickBurst {
     interface Viewfinder {
         /** Frames delivered to the preview surface so far. */
         int frames();
-        FrameClock clock();
+        /** Called when the next frame will be the burst's own picture. */
+        void expectPhoto();
     }
 
     private static final String TAG="ECamQuick";
@@ -40,22 +41,26 @@ final class QuickBurst {
     private static final int AGAIN_MS=60;          // At 1/500 s the first request is nearly always dropped.
     private static final int BLIND_AGAIN_MS=350;   // Without the interrupt counter, repeat only when a frame is overdue.
     private static final int PREVIEW_LIMIT_MS=900, STALL_MS=4000;
-    // Longer exposures slow the viewfinder below 30 fps, and the timing no longer fits. At 1/1000 s and
-    // faster, a timed start stalled 6 of about 110 bursts. Untimed ones did not.
-    private static final int SLOWEST_TIMED=30, FASTEST_TIMED=500;
-    private static final long BYTE_NS=31600;       // One byte on the bus.
-    private static final long START_LEAD_NS=5600000; // The driver's writes before the start, and the timestamps' delay.
-    private static final long DRIVER_WRITES_NS=2300000;
-    private static final long EDGE_MARGIN_NS=6000000;
+    // At 1/1000 s and faster, a timed start stalled 6 of about 110 bursts. Untimed ones did not.
+    private static final int FASTEST_TIMED=500;
+    private static final long START_LEAD_NS=2500000; // The driver's writes between the end of the hold and the start.
+    private static final long CALL_AFTER_NS=5000000, CALL_BEFORE_NS=7000000;
+    // The library first claims the camera, which must not find the bus busy. Now and then it stops its
+    // stream at once and has the start ready 8 ms after the call.
+    private static final long HOLD_AFTER_NS=4000000, READY_NS=21000000;
     private static final long LOCK_NS=50000000;    // A new exposure can change the frame cycle until it applies.
-    private static final int ENOUGH_FRAMES=3, FRAMES_LIMIT_MS=200;
-    private static final int START_PERCENT=20;     // In the app 10 to 20 works best. Its timestamps run about 3 ms late.
+    private static final int FRAMES_LIMIT_MS=350;
+    // Best moment for the start, in percent of a 30 fps frame after the kernel received one. Measured
+    // from 1/60 to 1/500 s: 8 to 42 up to 52 mm, 40 to 60 from 64 mm, at any speed. Anywhere else
+    // the first picture gets 2.2 times too much light.
+    private static final int START_WIDE=24, START_TELE=49;
     private static final int JPEG_LIMIT_10_MB=0x00A00000; // 0B:0F to 12 when the camera opens.
     private static final int FRAME_OVERDUE_MS=170, KICK_MS=70, KICK_LIMIT_MS=900, KICK_SETTLE_MS=40;
     private static final int FIRST_SILENT_ZOOM=5;
     private static final int AWAKE_THREADS=2;
-    private static final long AWAKE_LIMIT_NS=1000000000L;
+    private static final long AWAKE_LIMIT_NS=1000000000L, WATCH_NS=3000000000L, RATHER_NS=700000000L;
     private static final int LAST_BEFORE_STOP=2;   // The third frame is already exposed when the second is written.
+    static final int RATE_30=0x19, RATE_NORMAL=0x02; // Viewfinder exposure program. The normal one drops to 11 fps in dim light.
     private static final int INT_LOW=0x48, INT_LOW_OIS=0x58; // Driver default, plus stabilizer-ready.
     // 1350 bytes hold the bus for 42 ms. The driver's request arrives after 11 ms, or up to 25 ms
     // later if Java collects garbage just then.
@@ -67,10 +72,12 @@ final class QuickBurst {
     private boolean armed, fired;
     private final AtomicInteger written=new AtomicInteger();
     private boolean timed;
+    private final FrameClock clock=new FrameClock();
     private int zoomStep;
     private long offAt; // When the viewfinder was switched off, or 0.
     private long clockFrom;
-    int startPercent=START_PERCENT, kickMs=KICK_MS;
+    boolean steadyRate=true;
+    int startPercent=-1, kickMs=KICK_MS; // -1 selects by zoom.
     int releaseMs=RELEASE_MS, againMs=AGAIN_MS; // Only the lab changes these.
     private volatile boolean running, stopRequested;
     private boolean stalled;
@@ -84,7 +91,8 @@ final class QuickBurst {
         // The planner gives a denominator only when it overrides the shutter table.
         int speed=denom>0 ? denom : DrivePolicy.denominator(SecCameraBridge.SHUTTER_TABLE[hal]);
         this.zoomStep=zoomStep;
-        this.timed=timed && speed>=SLOWEST_TIMED && speed<=FASTEST_TIMED;
+        if (startPercent<0) startPercent=zoomStep>=FIRST_SILENT_ZOOM ? START_TELE : START_WIDE;
+        this.timed=timed;
         armed=true;
         cam.setShootingMode(SecCameraBridge.SHOOTING_BURST);
         Object p=cam.getParameters();
@@ -92,6 +100,8 @@ final class QuickBurst {
         cam.setParam(p,"burst-shot-save-folder",folder.getPath());
         cam.setParameters(p);
         cam.lockExactManualExposure(hal,denom,halIso,isoOverride);
+        if (steadyRate) cam.writeIspReg(0x03,0x0A,RATE_30);
+        watch();
         clockFrom=System.nanoTime()+LOCK_NS;
     }
 
@@ -119,6 +129,7 @@ final class QuickBurst {
         });
         KeepAwake awake=new KeepAwake();
         awake.start();
+        watch(); // After a long half-press.
         cam.writeIspReg(0x00,0x11,INT_LOW_OIS);
         // Required before every 16 MP capture. Without it the ISP uses the broken leaf shutter.
         if (!cam.enableRollingShutterForNextShot()) throw new IllegalStateException("Rolling shutter unavailable");
@@ -126,25 +137,34 @@ final class QuickBurst {
         fired=true;
         cam.startBurst(count);
         long startsAt=0;
-        if (startPercent>=0 && timed) {
-            FrameClock clock=finder.clock();
+        long[] timing=null;
+        if (timed) {
             long limit=SystemClock.elapsedRealtime()+FRAMES_LIMIT_MS;
-            while (clock.since(clockFrom)<ENOUGH_FRAMES && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(2);
-            awaitFrame();
-            // Called this early in a frame, the library stops the viewfinder at the next edge.
-            long stop=clock.next(System.nanoTime()+EDGE_MARGIN_NS,clockFrom);
+            // A call close to a frame may or may not catch the library's viewfinder thread at work. In
+            // between, it always waits for the next frame, stops, and has the start ready 12 to 17 ms later.
+            // That thread is done with a frame once the picture has been delivered. Everything is checked
+            // again until the moment of the call, because Java can pause this thread at any point.
+            long now;
+            while (!(clock.steady(clockFrom) && finder.frames()!=watch.shown
+                    && clock.untilBetween(now=System.nanoTime(),clockFrom,CALL_AFTER_NS,CALL_BEFORE_NS)==0)
+                    && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(1);
+            now=System.nanoTime();
+            long offset=FrameClock.FRAME_NS*startPercent/100,stop=clock.next(now,clockFrom);
             if (stop!=0) {
-                long end=stop+FrameClock.FRAME_NS*(100+startPercent)/100-START_LEAD_NS;
-                new Gate(stop,end).start();
-                startsAt=end+DRIVER_WRITES_NS;
-                Log.i(TAG,"clock gaps="+clock.gaps(clockFrom)+" edge="+clock.edge(clockFrom)/10000);
+                startsAt=clock.next(stop+READY_NS-offset,clockFrom)+offset;
+                new Gate(now+HOLD_AFTER_NS,startsAt-START_LEAD_NS).start();
+                timing=new long[]{stop,startsAt,now};
             }
+            watch.end();
         }
         try { cam.captureBurst(); }
         finally { awake.until(Math.max(startsAt,System.nanoTime())); }
+        if (timing!=null) Log.i(TAG,"clock gaps="+clock.gaps(clockFrom)+" aim="+startPercent
+                +" edge="+timing[0]/10000+" start="+timing[1]/10000+" call="+timing[2]/10000);
         long begun=SystemClock.elapsedRealtime();
         SystemClock.sleep(releaseMs+Math.max(0,(startsAt-System.nanoTime())/1000000));
         int before=finder.frames(); // Preview has stopped. The next frame is the burst's own.
+        finder.expectPhoto();
         boolean early=started.get()>0;
         int taken0=IspLine.interrupts();
         if (early) IspLine.repeatTransfer(); else IspLine.raiseInterrupt();
@@ -181,18 +201,36 @@ final class QuickBurst {
         return ok ? taken[0] : 0;
     }
 
-    private void awaitFrame() {
-        int seen=finder.frames();
-        long limit=SystemClock.elapsedRealtime()+150;
-        while (finder.frames()==seen && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(1);
+    private volatile FrameWatch watch;
+    private void watch() {
+        if (!timed || watch!=null && watch.isAlive() && System.nanoTime()<watch.limit-RATHER_NS) return;
+        if (watch!=null) watch.end();
+        watch=new FrameWatch();
+        watch.start();
+    }
+
+    /** Notes when each viewfinder frame arrives, until the start. Looks 500 times a second, so not for longer than needed. */
+    private final class FrameWatch extends Thread {
+        private volatile boolean over;
+        final long limit=System.nanoTime()+WATCH_NS;
+        volatile int shown=-1; // Pictures delivered when the newest frame came in.
+        FrameWatch() { super("ECamFrames"); }
+        void end() { over=true; }
+        @Override public void run() {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+            while (!over && System.nanoTime()<limit) {
+                long at=IspLine.frame(200);
+                shown=finder.frames();
+                clock.add(at);
+            }
+        }
     }
 
     /**
-     * Decides when the start reaches the ISP. The library stops the viewfinder one frame after a
-     * call made right after a frame, then the kernel polls for that frame's end for 6 to 16 ms. A
-     * start that misses the exposure update gives the first picture three times too much light. The
-     * safe part of the frame moves with shutter speed and ISO, and START_PERCENT is in most of them.
-     * Occupying the bus makes the start wait, so it goes out as this ends. DrivePolicy.firstFrameGood
+     * Decides when the start reaches the ISP. Left alone, it arrives anywhere in the
+     * sensor's frame. A start that misses the exposure update gives the first picture 2.2 times too much light. The
+     * safe part of the frame depends on the zoom. See START_WIDE and START_TELE.
+     * Occupying the bus makes the start wait, so it goes out as this ends, within half a millisecond. DrivePolicy.firstFrameGood
      * checks the result.
      */
     private static final class Gate extends Thread {
@@ -200,11 +238,8 @@ final class QuickBurst {
         Gate(long at,long end) { super("ECamGate"); this.at=at; this.end=end; }
         @Override public void run() {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
-            long wait;
-            while ((wait=at-System.nanoTime())>0) if (wait>3000000) SystemClock.sleep(1);
-            long from=System.nanoTime();
-            try { IspLine.hold((int)Math.min(4000,Math.max(2,(end-from)/BYTE_NS))); } catch (Throwable e) { Log.w(TAG,"hold",e); }
-            Log.i(TAG,"hold late="+(from-at)/10000+" over="+(System.nanoTime()-end)/10000+" end="+end/100000);
+            try { Log.i(TAG,"hold late us="+IspLine.holdUntil(at,end)); }
+            catch (Throwable e) { Log.w(TAG,"hold",e); }
         }
     }
 
@@ -281,6 +316,7 @@ final class QuickBurst {
     private void restoreRegisters() {
         cam.writeIspReg(0x00,0x11,INT_LOW);
         cam.writeIspReg(0x04,0x18,0x02);
+        if (steadyRate) cam.writeIspReg(0x03,0x0A,RATE_NORMAL);
     }
 
     /**
@@ -337,6 +373,7 @@ final class QuickBurst {
     void disarm() {
         if (!armed) return;
         armed=false;
+        if (watch!=null) watch.end();
         if (!fired) restoreRegisters();
         else if (zoomStep>=FIRST_SILENT_ZOOM && !stalled) viewOff();
         try { cam.endBurst(); } catch (Throwable t) { Log.w(TAG,"end",t); }

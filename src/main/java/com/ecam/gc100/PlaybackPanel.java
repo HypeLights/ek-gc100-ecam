@@ -859,7 +859,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
         scroll.setHorizontalScrollBarEnabled(false);
         redevLookRow = new LinearLayout(this);
         redevLookRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i : FinderControls.FILM_ORDER) {
+        for (int i : FinderControls.filmOrder(this)) {
             final int lk = i;
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -1787,7 +1787,9 @@ final class PlaybackPanel extends android.content.ContextWrapper {
                     BitmapFactory.decodeFile(path, bo);
                     if (bo.outWidth <= 1600) return;
                     BitmapFactory.Options opts = new BitmapFactory.Options();
-                    opts.inSampleSize = 2; // 2304x1728 crisp intermediate zoom!
+                    // 2304x1728 crisp intermediate zoom! The screen cannot draw pictures wider than 4096.
+                    opts.inSampleSize = 2;
+                    while (Math.max(bo.outWidth,bo.outHeight)/opts.inSampleSize>4096) opts.inSampleSize*=2;
                     opts.inPreferredConfig = Bitmap.Config.RGB_565;
                     final Bitmap hi = BitmapFactory.decodeFile(path, opts);
                     if (hi == null) return;
@@ -1923,6 +1925,7 @@ final class PlaybackPanel extends android.content.ContextWrapper {
 
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = (origW > 3200) ? 4 : ((origW > 1600) ? 2 : 1);
+                while (Math.max(origW,origH)/opts.inSampleSize>4096) opts.inSampleSize*=2;
                 // Match the ARGB postview and avoid RGB565 banding in dark grades.
                 opts.inPreferredConfig = ParallelJpeg.headroom()>64 ?
                         Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;

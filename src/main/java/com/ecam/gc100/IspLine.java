@@ -63,6 +63,23 @@ final class IspLine {
         if (done!=2) throw new IllegalStateException("ISP hold "+done);
     }
 
+    private static final int LOW=0x7fffffff;
+
+    /** Occupies the bus from one System.nanoTime() to another, both within half a second. @return microseconds late. */
+    static int holdUntil(long from,long to) {
+        int late=ParallelJpeg.ispHoldUntil((int)(from/1000)&LOW,(int)(to/1000)&LOW);
+        if (late==-100000000) throw new IllegalStateException("ISP hold");
+        return late;
+    }
+
+    /** Waits for the next viewfinder frame to arrive from the ISP. @return its System.nanoTime(), or 0. */
+    static long frame(int limitMs) {
+        int at=ParallelJpeg.frameDone(limitMs);
+        if (at<0) return 0;
+        long now=System.nanoTime()/1000;
+        return (now-(((int)now&LOW)-at&LOW))*1000;
+    }
+
     static boolean holding() { return (ParallelJpeg.ispState()&1)!=0; }
     static boolean askWaiting() { return (ParallelJpeg.ispState()&2)!=0; }
 

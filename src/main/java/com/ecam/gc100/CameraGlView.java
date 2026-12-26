@@ -116,6 +116,31 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
             1f, 1f
     };
 
+    // Only the small loupe uses this shader. Measure local contrast before grain,
+    // bloom and the film LUT so the effects don't get highlighted as detail.
+    private static final String LOUPE_FRAG =
+            "#extension GL_OES_EGL_image_external : require\n" +
+            "precision mediump float;\n" +
+            "uniform samplerExternalOES sTex;\n" +
+            "uniform vec2 stepUV;\n" +
+            "uniform float gain;\n" +
+            "varying vec2 vTex;\n" +
+            "float luma(vec2 uv){return dot(texture2D(sTex,uv).rgb,vec3(.299,.587,.114));}\n" +
+            "void main(){\n" +
+            "  vec2 x=vec2(stepUV.x,0.0), y=vec2(0.0,stepUV.y);\n" +
+            "  vec3 p=texture2D(sTex,vTex).rgb;\n" +
+            "  float edge=max(abs(luma(vTex+x)-luma(vTex-x)),abs(luma(vTex+y)-luma(vTex-y)));\n" +
+            "  float peak=smoothstep(.15,.34,edge)*.86;\n" +
+            "  gl_FragColor=vec4(mix(clamp(p*gain,0.0,1.0),vec3(.23,1.0,.79),peak),1.0);\n" +
+            "}\n";
+    private volatile FinderTools.Loupe loupe;
+    private final FloatBuffer crop=ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    private int detailProgram,detailPos,detailTex,detailMat,detailStep,detailGain;
+    void setLoupe(FinderTools.Loupe value) {
+        loupe=value;
+        requestRender();
+    }
+
     private final FloatBuffer posBuf;
     private final FloatBuffer texBuf;
     private final float[] texMatrix = new float[16];
@@ -197,21 +222,54 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
         if (listener!=null) requestRender();
     }
 
+    static final int GLIMPSE_W=144, GLIMPSE_H=108;
+    private static final int LEVEL_W=32, LEVEL_H=24;
+    interface PhotoListener {
+        /** @param level linear mean brightness as the camera delivered it, 0 to 1. */
+        void onPhoto(int[] finished,double level);
+    }
+    private volatile PhotoListener photo;
+    private volatile int photoAfter=Integer.MAX_VALUE;
+    /** Asks for a small finished copy of the next photo that a burst shows in the viewfinder. */
+    void photoShown(PhotoListener listener) { photoAfter=Integer.MAX_VALUE; photo=listener; }
+
+    private volatile boolean levelWanted;
+    private volatile double level;
+    private volatile long levelAt;
+    /** Measures the picture now in the viewfinder, before an exposure lock can change it. */
+    void takeLevel() { levelAt=0; levelWanted=true; requestRender(); }
+    /** @return the last measurement if it was made after a time, or 0. */
+    double levelSince(long time) { return levelAt>=time && levelAt!=0 ? level : 0; }
+
+    private double readLevel(LookProgram lp) {
+        final double[] sum=new double[1];
+        GLES20.glUniform1f(lp.uExposure,1f);
+        readProof(lp,new ProofListener() {
+            public void onProof(int[] pixels) {
+                for (int p:pixels) sum[0]+=Math.pow((77*(p>>16&255)+150*(p>>8&255)+29*(p&255))/65280.0,2.2);
+            }
+        },LEVEL_W,LEVEL_H,true);
+        GLES20.glUniform1f(lp.uExposure,exposureScale);
+        return sum[0]/(LEVEL_W*LEVEL_H);
+    }
+    /** The next frame is the burst's own picture. */
+    @Override public void expectPhoto() { photoAfter=framesSeen; }
+
     // One small readback when the strip opens. No full-resolution frame, extra
     // camera callbacks or disk writes. The normal draw covers this scratch area.
-    private void readProof(LookProgram lp, ProofListener listener) {
-        ByteBuffer buf=ByteBuffer.allocateDirect(PROOF_W*PROOF_H*4);
-        GLES20.glViewport(0,0,PROOF_W,PROOF_H);
-        GLES20.glUniform1f(lp.uProof,1f);
+    private void readProof(LookProgram lp, ProofListener listener, int w, int h, boolean plain) {
+        ByteBuffer buf=ByteBuffer.allocateDirect(w*h*4);
+        GLES20.glViewport(0,0,w,h);
+        GLES20.glUniform1f(lp.uProof,plain ? 1f : 0f);
         drawQuad(lp.aPos,lp.aTex);
-        GLES20.glReadPixels(0,0,PROOF_W,PROOF_H,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,buf);
+        GLES20.glReadPixels(0,0,w,h,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,buf);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         GLES20.glViewport(vpX,viewH-vpY-vpH,vpW,vpH);
-        int[] pixels=new int[PROOF_W*PROOF_H];
-        for (int y=PROOF_H-1;y>=0;y--) for(int x=0;x<PROOF_W;x++) {
-            pixels[y*PROOF_W+x]=0xff000000|((buf.get()&255)<<16)|((buf.get()&255)<<8)|(buf.get()&255);
-            buf.get();
-        }
+        byte[] raw=new byte[w*h*4];
+        buf.get(raw);
+        int[] pixels=new int[w*h];
+        for (int y=h-1,i=0;y>=0;y--) for (int x=0;x<w;x++,i+=4)
+            pixels[y*w+x]=0xff000000|((raw[i]&255)<<16)|((raw[i+1]&255)<<8)|(raw[i+2]&255);
         listener.onProof(pixels);
     }
 
@@ -323,6 +381,7 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
         GLES20.glClearColor(0f, 0f, 0f, 1f);
         for (int i = 0; i < lookProgs.length; i++) lookProgs[i] = null;
 
+        detailProgram=0;
         filmTextures[0]=filmTextures[1]=0;
         paletteKey=-1;
         // Pre-compile active look immediately for instant first frame
@@ -440,11 +499,52 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
         }
     }
 
+    private void drawLoupe(FinderTools.Loupe glass,LookProgram lp) {
+        if (detailProgram==0) {
+            int id=buildProgram(VERT_SHADER,LOUPE_FRAG);
+            int[] ok=new int[1];
+            GLES20.glGetProgramiv(id,GLES20.GL_LINK_STATUS,ok,0);
+            if (ok[0]==0) {
+                android.util.Log.w("GC100GL","Loupe fallback "+GLES20.glGetProgramInfoLog(id));
+                GLES20.glDeleteProgram(id);
+                detailProgram=-1;
+            } else {
+                detailProgram=id;
+                detailPos=GLES20.glGetAttribLocation(id,"aPos");
+                detailTex=GLES20.glGetAttribLocation(id,"aTex");
+                detailMat=GLES20.glGetUniformLocation(id,"uTexMatrix");
+                detailStep=GLES20.glGetUniformLocation(id,"stepUV");
+                detailGain=GLES20.glGetUniformLocation(id,"gain");
+                GLES20.glUseProgram(id);
+                GLES20.glUniform1i(GLES20.glGetUniformLocation(id,"sTex"),0);
+            }
+        }
+        float u=glass.u, v=glass.v, r=u+glass.du, t=v+glass.dv;
+        crop.position(0);
+        crop.put(u).put(v).put(r).put(v).put(u).put(t).put(r).put(t).position(0);
+        GLES20.glViewport(glass.left,viewH-glass.top-FinderTools.Loupe.H,FinderTools.Loupe.W,FinderTools.Loupe.H);
+        if (detailProgram>0) {
+            GLES20.glUseProgram(detailProgram);
+            GLES20.glUniformMatrix4fv(detailMat,1,false,texMatrix,0);
+            GLES20.glUniform2f(detailStep,1f/vpW,1f/vpH);
+            GLES20.glUniform1f(detailGain,exposureScale);
+            drawQuad(detailPos,detailTex,crop);
+        } else {
+            GLES20.glUseProgram(lp.id);
+            drawQuad(lp.aPos,lp.aTex,crop);
+        }
+        GLES20.glViewport(vpX,viewH-vpY-vpH,vpW,vpH);
+    }
+
     private void drawQuad(int pLoc, int tLoc) {
+        drawQuad(pLoc,tLoc,texBuf);
+    }
+
+    private void drawQuad(int pLoc, int tLoc, FloatBuffer uv) {
         GLES20.glEnableVertexAttribArray(pLoc);
         GLES20.glVertexAttribPointer(pLoc, 2, GLES20.GL_FLOAT, false, 0, posBuf);
         GLES20.glEnableVertexAttribArray(tLoc);
-        GLES20.glVertexAttribPointer(tLoc, 2, GLES20.GL_FLOAT, false, 0, texBuf);
+        GLES20.glVertexAttribPointer(tLoc, 2, GLES20.GL_FLOAT, false, 0, uv);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         GLES20.glDisableVertexAttribArray(pLoc);
         GLES20.glDisableVertexAttribArray(tLoc);
@@ -524,8 +624,6 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
     /** Sensor frames delivered, whether or not they were drawn. */
     int framesSeen() { return framesSeen; }
     @Override public int frames() { return framesSeen; }
-    private final FrameClock clock=new FrameClock();
-    @Override public FrameClock clock() { return clock; }
 
     private volatile long pressedAt;
     private long lastFrameAt;
@@ -551,7 +649,7 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
         }
         GyroSteadyTrigger sensor=motion;
         long remaining=interval-(now-lastDrawRequest);
-        if (remaining>1 && sensor!=null && sensor.stillForPreview(now) && nextFrame.get()==null) {
+        if (remaining>1 && sensor!=null && sensor.stillForPreview(now) && nextFrame.get()==null && photo==null) {
             if (delayed.compareAndSet(false,true)) postDelayed(pacedDraw,remaining);
             return;
         }
@@ -568,7 +666,6 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
             frameAvailable = false;
             try {
                 surfaceTexture.updateTexImage();
-                clock.add(surfaceTexture.getTimestamp());
                 surfaceTexture.getTransformMatrix(texMatrix);
                 updated=true;
             } catch (Throwable ignored) {}
@@ -608,10 +705,27 @@ public class CameraGlView extends GLSurfaceView implements QuickBurst.Viewfinder
         GLES20.glUniform1f(lp.uGrainAmp,amplitude*(FilmCube.uses(lk)?0.0021f:0.0029f));
 
         ProofListener listener=proof.getAndSet(null);
-        if (listener!=null) readProof(lp,listener);
+        if (listener!=null) readProof(lp,listener,PROOF_W,PROOF_H,true);
+        if (levelWanted) {
+            levelWanted=false;
+            level=readLevel(lp);
+            levelAt=android.os.SystemClock.elapsedRealtime();
+        }
+        final PhotoListener shown=photo;
+        if (shown!=null && updated && framesSeen>photoAfter) {
+            photo=null;
+            final double bright=readLevel(lp);
+            GLES20.glUniform1f(lp.uZebra,0f);
+            readProof(lp,new ProofListener() {
+                public void onProof(int[] pixels) { shown.onPhoto(pixels,bright); }
+            },GLIMPSE_W,GLIMPSE_H,false);
+        }
         GLES20.glUniform1f(lp.uZebra,zebra ? 1f : 0f);
         GLES20.glUniform1f(lp.uProof,0f);
         drawQuad(lp.aPos, lp.aTex);
+        // Last pass only. No meter, thumbnail or save path reads these pixels.
+        FinderTools.Loupe glass=loupe;
+        if (glass!=null) drawLoupe(glass,lp);
 
         if (updated && waiting!=null && nextFrame.compareAndSet(waiting,null)) post(waiting);
         fpsFrames++;

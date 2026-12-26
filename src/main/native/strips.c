@@ -267,48 +267,56 @@ API(join)(JNIEnv *e,jclass cls,jbyteArray data,jint len,jintArray meta,jintArray
 #endif
 // GC100 4:2:2 baseline, restart every four MCUs. Each 144-line tile
 // contains 18 * 72 intervals, a multiple of the eight-marker cycle.
-API(offsets)(JNIEnv *e,jclass cls,jbyteArray data,jintArray result) {
-    int len=(*e)->GetArrayLength(e,data);
-    if (len<4 || len>24000000 || (*e)->GetArrayLength(e,result)!=26) return 0;
-    jbyte *src=(*e)->GetByteArrayElements(e,data,0);
-    if (!src) return 0;
-    const Byte *b=(const Byte*)src;
-    int a[26]={0}, ok=0, dri=0, intervals=0;
-    if (word(b)!=0xffd8) goto done;
+// a[0] is the height field, a[1..25] bound the 24 tiles, and a[26..458] bound the 432 unit rows.
+#define LAYOUT (26+433)
+static int layout(const Byte *b,int len,int *a) {
+    int dri=0,intervals=0;
+    if (len<4 || word(b)!=0xffd8) return 0;
+    for (int i=0;i<LAYOUT;i++) a[i]=0;
     for (int p=2;p<=len-6;) {
         int tag=word(b+p), n=word(b+p+2);
         p+=2;
-        if (n<2 || n>len-p) goto done;
+        if (n<2 || n>len-p) return 0;
         if (tag==0xffc0) {
             if (a[0] || n!=17 || b[p+2]!=8 || word(b+p+3)!=3456 || word(b+p+5)!=4608 ||
-                b[p+7]!=3 || b[p+9]!=0x21 || b[p+12]!=0x11 || b[p+15]!=0x11) goto done;
+                b[p+7]!=3 || b[p+9]!=0x21 || b[p+12]!=0x11 || b[p+15]!=0x11) return 0;
             a[0]=p+3;
         } else if (tag==0xffdd) {
-            if (n!=4 || word(b+p+2)!=4) goto done;
+            if (n!=4 || word(b+p+2)!=4) return 0;
             dri=1;
         } else if (tag==0xffda) {
-            if (!dri || !a[0] || n!=12 || b[p+2]!=3) goto done;
-            a[1]=p+n;
+            if (!dri || !a[0] || n!=12 || b[p+2]!=3) return 0;
+            a[1]=a[26]=p+n;
             for (p+=n;p<len-1;p++) {
                 if (b[p]!=255) continue;
                 int v=b[++p];
                 if (!v) continue;
                 if (v==217) {
-                    if (intervals==31103) { a[25]=p-1; ok=1; }
-                    goto done;
+                    a[25]=a[LAYOUT-1]=p-1;
+                    return intervals==31103;
                 }
-                if (v!=208+(intervals&7) || ++intervals>=31104) goto done;
+                if (v!=208+(intervals&7) || ++intervals>=31104) return 0;
                 if (intervals%1296==0) a[1+intervals/1296]=p+1;
+                if (intervals%72==0) a[26+intervals/72]=p+1;
             }
-            goto done;
-        } else if ((tag&0xfff0)!=0xffe0 && tag!=0xffdb && tag!=0xffc4 && tag!=0xfffe) goto done;
+            return 0;
+        } else if ((tag&0xfff0)!=0xffe0 && tag!=0xffdb && tag!=0xffc4 && tag!=0xfffe) return 0;
         p+=n;
     }
-done:
+    return 0;
+}
+#ifndef HOST_TEST
+API(offsets)(JNIEnv *e,jclass cls,jbyteArray data,jintArray result) {
+    int len=(*e)->GetArrayLength(e,data), a[LAYOUT];
+    if (len>24000000 || (*e)->GetArrayLength(e,result)!=LAYOUT) return 0;
+    jbyte *src=(*e)->GetByteArrayElements(e,data,0);
+    if (!src) return 0;
+    int ok=layout((const Byte*)src,len,a);
     (*e)->ReleaseByteArrayElements(e,data,src,JNI_ABORT);
-    if (ok) (*e)->SetIntArrayRegion(e,result,0,26,a);
+    if (ok) (*e)->SetIntArrayRegion(e,result,0,LAYOUT,a);
     return ok;
 }
+#endif
 
 #ifndef HOST_TEST
 #include "bitmap_api.c"
@@ -361,6 +369,21 @@ API(postview)(JNIEnv *e,jclass cls,jbyteArray data,jobject bitmap) {
 #include "../rs/grade.rs"
 #include "negative.h"
 #include "film.h"
+#include "encode.h"
+#include "develop.h"
+
+API(packCube)(JNIEnv *e,jclass cls,jintArray input,jintArray output) {
+    if ((*e)->GetArrayLength(e,input)!=4913 || (*e)->GetArrayLength(e,output)!=PACKED_WORDS) return 0;
+    jint *cube=(*e)->GetIntArrayElements(e,input,0);
+    if (!cube) return 0;
+    jint *dst=(*e)->GetIntArrayElements(e,output,0);
+    if (dst) {
+        packFilm(cube,dst);
+        (*e)->ReleaseIntArrayElements(e,output,dst,0);
+    }
+    (*e)->ReleaseIntArrayElements(e,input,cube,JNI_ABORT);
+    return dst!=0;
+}
 
 // Only lock a private worker tile. Never retain a bitmap address across JNI.
 API(grade)(JNIEnv *e,jclass cls,jobject bitmap,jintArray config,jintArray seeds,jint y,jintArray lut,jbyteArray tile) {
@@ -385,9 +408,9 @@ API(grade)(JNIEnv *e,jclass cls,jobject bitmap,jintArray config,jintArray seeds,
     jint *cube=0;
     jbyte *noise=0;
     int ok=0;
-    // The first eight recipes use fixed-point curves. Later IDs require a cube.
-    if ((params[2]&255)>=8) {
-        if (!lut || !tile || (*e)->GetArrayLength(e,lut)!=4913 ||
+    // Color negatives and slide film also use the shared preview cube.
+    if (lut || (params[2]&255)>=8) {
+        if (!lut || !tile || (*e)->GetArrayLength(e,lut)!=(preview ? 4913 : PACKED_WORDS) ||
             (*e)->GetArrayLength(e,tile)!=65536 || params[4]<0 || params[4]>256) return 0;
         if (params[5]) for(int j=518;j<774;j++) if ((unsigned)params[j]>255) return 0;
         cube=(*e)->GetIntArrayElements(e,lut,0);
@@ -397,7 +420,8 @@ API(grade)(JNIEnv *e,jclass cls,jobject bitmap,jintArray config,jintArray seeds,
     }
     void *data=0;
     if (AndroidBitmap_lockPixels(e,bitmap,&data)!=0) goto cleanup;
-    if (data) for (int i=0;i<params[1];i++) {
+    if (data && cube && !preview) filmBitmap(data,y,params[1],params,cube,noise);
+    else if (data) for (int i=0;i<params[1];i++) {
         if (cube) filmRow((Byte*)data+i*info.stride,params,cube,noise,y+i);
         else if (params[2]==2 && !params[5]) negativeRow((Byte*)data+i*info.stride,params,states[i]);
         else gradeRow(data,params,states+i,i);
@@ -410,11 +434,131 @@ cleanup:
 }
 #endif
 #ifndef HOST_TEST
-#include "encode.h"
+// Same validated row boundaries as the full developer. Workers have
+// disjoint destinations, so never copy the whole Java output back from JNI.
+API(sampleGuide)(JNIEnv *e,jclass cls,jbyteArray jpeg,jintArray ranges,jintArray output,jint start,jint end) {
+    if (start<0 || end>MAP_H || start>=end || (*e)->GetArrayLength(e,ranges)!=LAYOUT ||
+            (*e)->GetArrayLength(e,output)!=MAP_W*MAP_H) return 0;
+    jint rows[MAP_H+1],line[MAP_W];
+    (*e)->GetIntArrayRegion(e,ranges,26,MAP_H+1,rows);
+    if (rows[0]<4 || rows[MAP_H]>(*e)->GetArrayLength(e,jpeg)-2) return 0;
+    for (int i=start;i<end;i++) if (rows[i]<rows[0] || rows[i+1]<=rows[i] || rows[i+1]>rows[MAP_H]) return 0;
+    jbyte *bytes=(*e)->GetByteArrayElements(e,jpeg,0);
+    if (!bytes) return 0;
+    Source src;
+    int ok=source(&src,(const Byte*)bytes,rows[0]);
+    for (int y=start;ok && y<end;y++) {
+        ok=guideRow((const Byte*)bytes,rows,y,&src,line);
+        if (ok) (*e)->SetIntArrayRegion(e,output,y*MAP_W,MAP_W,line);
+        if ((*e)->ExceptionCheck(e)) ok=0;
+    }
+    (*e)->ReleaseByteArrayElements(e,jpeg,bytes,JNI_ABORT);
+    return ok;
+}
+
+API(colorSourcePixels)(JNIEnv *e,jclass cls,jintArray input) {
+    if ((*e)->GetArrayLength(e,input)!=MAP_W*MAP_H) return 0;
+    jint *src=(*e)->GetIntArrayElements(e,input,0);
+    if (!src) return 0;
+    colorSource(src);
+    (*e)->ReleaseIntArrayElements(e,input,src,0);
+    return 1;
+}
+// Each worker reads the full, immutable source (including its neighbors) and
+// publishes only its own rows, even on VMs that copy JNI array elements.
+API(colorGuide)(JNIEnv *e,jclass cls,jintArray input,jintArray output,jint start,jint end) {
+    if (start<0 || end>MAP_H || start>=end ||
+        (*e)->GetArrayLength(e,input)!=MAP_W*MAP_H || (*e)->GetArrayLength(e,output)!=MAP_W*MAP_H) return 0;
+    jint *src=(*e)->GetIntArrayElements(e,input,0);
+    if (!src) return 0;
+    jint row[MAP_W];
+    for (int y=start;y<end;y++) {
+        colorRow(src,row,y);
+        (*e)->SetIntArrayRegion(e,output,y*MAP_W,MAP_W,row);
+        if ((*e)->ExceptionCheck(e)) break;
+    }
+    (*e)->ReleaseIntArrayElements(e,input,src,JNI_ABORT);
+    return !(*e)->ExceptionCheck(e);
+}
+// The halo recipes and fallback decoder use RGBA tiles. Convert only their
+// chroma, then add the correction to the original pixels to preserve detail.
+API(cleanTile)(JNIEnv *e,jclass cls,jobject bitmap,jint top,jintArray guide,jint strength) {
+    BitmapInfo info;
+    if (strength<0 || strength>128 || top<0 || top>3312 || (*e)->GetArrayLength(e,guide)!=MAP_W*MAP_H ||
+        AndroidBitmap_getInfo(e,bitmap,&info)!=0 || info.format!=1 || info.width!=4608 || info.height!=144 ||
+        info.stride!=4*4608) return 0;
+    jint *map=(*e)->GetIntArrayElements(e,guide,0);
+    if (!map) return 0;
+    void *data=0;
+    int ok=0;
+    if (AndroidBitmap_lockPixels(e,bitmap,&data)==0) {
+        if (data) for (int y=0;y<144;y+=16) for (int x=0;x<4608;x+=SPAN)
+            cleanRGBA((Byte*)data+y*info.stride+4*x,info.stride,map,x,top+y,strength);
+        ok=AndroidBitmap_unlockPixels(e,bitmap)==0 && data!=0;
+    }
+    (*e)->ReleaseIntArrayElements(e,guide,map,JNI_ABORT);
+    return ok;
+}
+// Strip number, then everything encode() needs from the older route. Halation needs neighboring
+// pixels and is not handled here. Returns the JPEG length, or 0 to use the older route.
+API(develop)(JNIEnv *e,jclass cls,jbyteArray jpeg,jintArray ranges,jint strip,jintArray config,jintArray seeds,
+        jintArray lut,jbyteArray tile,jbyteArray template,jbyteArray output,jintArray meta,jintArray thumb,jintArray check,
+        jintArray guide,jint strength) {
+    int rows[LAYOUT],params[774],info[15],starts[144],length=(*e)->GetArrayLength(e,template);
+    Byte head[2048];
+    if (strip<0 || strip>23 || length>2048 || (*e)->GetArrayLength(e,ranges)!=LAYOUT || (*e)->GetArrayLength(e,config)!=774 ||
+        (*e)->GetArrayLength(e,seeds)!=3456 || (*e)->GetArrayLength(e,meta)!=15 || (*e)->GetArrayLength(e,thumb)!=576*18 ||
+        (check && (*e)->GetArrayLength(e,check)!=2*4608)) return 0;
+    (*e)->GetIntArrayRegion(e,ranges,0,LAYOUT,rows);
+    (*e)->GetIntArrayRegion(e,config,0,774,params);
+    (*e)->GetIntArrayRegion(e,seeds,strip*144,144,starts);
+    (*e)->GetIntArrayRegion(e,meta,0,15,info);
+    (*e)->GetByteArrayRegion(e,template,0,length,(jbyte*)head);
+    if (rows[LAYOUT-1]>(*e)->GetArrayLength(e,jpeg)-2) return 0;
+    if (params[5]) for (int j=518;j<774;j++) if ((unsigned)params[j]>255) return 0;
+    if (!lut && (params[2]&255)>=8) return 0;
+    if (lut && (!tile || (*e)->GetArrayLength(e,lut)!=PACKED_WORDS || (*e)->GetArrayLength(e,tile)!=65536)) return 0;
+    if (guide && ((*e)->GetArrayLength(e,guide)!=MAP_W*MAP_H || strength<0 || strength>128)) return 0;
+    if (params[3]<0 || params[3]>127 || params[4]<0 || params[4]>256) return 0;
+    jbyte *src=(*e)->GetByteArrayElements(e,jpeg,0),*out=0,*noise=0;
+    jint *cube=0,*small=0,*probe=0,*map=0;
+    int n=0;
+    if (src && (out=(*e)->GetByteArrayElements(e,output,0)) && (small=(*e)->GetIntArrayElements(e,thumb,0)) &&
+        (!lut || ((cube=(*e)->GetIntArrayElements(e,lut,0)) && (noise=(*e)->GetByteArrayElements(e,tile,0)))) &&
+        (!guide || (map=(*e)->GetIntArrayElements(e,guide,0))) &&
+        (!check || (probe=(*e)->GetIntArrayElements(e,check,0)))) {
+        Look look;
+        lookSetup(&look,params,cube,noise);
+        look.guide=map;
+        look.strength=strength;
+        n=developStrip((const Byte*)src,rows+26,strip,&look,starts,head,length,(Byte*)out,(*e)->GetArrayLength(e,output),info,small,probe);
+    }
+    if (map) (*e)->ReleaseIntArrayElements(e,guide,map,JNI_ABORT);
+    if (probe) (*e)->ReleaseIntArrayElements(e,check,probe,0);
+    if (noise) (*e)->ReleaseByteArrayElements(e,tile,noise,JNI_ABORT);
+    if (cube) (*e)->ReleaseIntArrayElements(e,lut,cube,JNI_ABORT);
+    if (small) (*e)->ReleaseIntArrayElements(e,thumb,small,0);
+    if (out) (*e)->ReleaseByteArrayElements(e,output,out,0);
+    if (src) (*e)->ReleaseByteArrayElements(e,jpeg,src,JNI_ABORT);
+    if (n) (*e)->SetIntArrayRegion(e,meta,0,15,info);
+    return n;
+}
+API(level)(JNIEnv *e,jclass cls,jbyteArray jpeg,jintArray ranges) {
+    int rows[LAYOUT],n=-1;
+    if ((*e)->GetArrayLength(e,ranges)!=LAYOUT) return -1;
+    (*e)->GetIntArrayRegion(e,ranges,0,LAYOUT,rows);
+    if (rows[LAYOUT-1]>(*e)->GetArrayLength(e,jpeg)-2) return -1;
+    jbyte *src=(*e)->GetByteArrayElements(e,jpeg,0);
+    if (!src) return -1;
+    n=levelOf((const Byte*)src,rows+26);
+    (*e)->ReleaseByteArrayElements(e,jpeg,src,JNI_ABORT);
+    return n;
+}
 #endif
 
 // Six fixed messages to the camera's image processor (0x1f on i2c-0), in the format of
 // Samsung's m9mo_write. The caller only picks one, so nothing else can ever be written.
+#ifndef HOST_TEST
 static long call3(long n,long a,long b,long c) {
     register long r7 __asm__("r7")=n, r0 __asm__("r0")=a, r1 __asm__("r1")=b, r2 __asm__("r2")=c;
     __asm__ volatile("svc 0":"+r"(r0):"r"(r7),"r"(r1),"r"(r2):"memory","cc");
@@ -462,21 +606,117 @@ API(ispAsk)(JNIEnv *e,jclass cls,jint waitMicros) {
     return (jint)sent;
 }
 
+// Monotonic time in microseconds, without the top bits. Java adds them back.
+static jint micros(void) {
+    struct { long sec,nsec; } t;
+    call3(263,1,(long)&t,0);
+    return (jint)(((unsigned long long)t.sec*1000000u+(unsigned)t.nsec/1000)&0x7fffffff);
+}
+static void nap(long nanos) {
+    struct { long sec,nsec; } t={0,nanos};
+    call3(162,(long)&t,0,0);
+}
+
+// Waits for the camera interface to finish receiving a viewfinder frame. The kernel counts that
+// interrupt, so neither Android's queues nor a busy CPU can delay the time returned.
+static long framesDone(long fd,char *text,int room) {
+    static const char name[]="s3c-fimc0";
+    call3(19,fd,0,0); // lseek
+    long n=0,k;
+    while (n<room-1 && (k=call3(3,fd,(long)text+n,room-1-n))>0) {
+        n+=k;
+        for (long i=n>k+16 ? n-k-16 : 0;i+(long)sizeof(name)-1<=n;i++) {
+            int j=0;
+            while (name[j] && text[i+j]==name[j]) j++;
+            if (name[j]) continue;
+            while (i>0 && text[i-1]!='\n') i--;
+            while (i<n && text[i]!=':') i++;
+            long total=0,value=0;
+            for (i++;i<n && (text[i]==' ' || (text[i]>='0' && text[i]<='9'));i++) {
+                if (text[i]==' ') { total+=value; value=0; } else value=value*10+text[i]-'0';
+            }
+            return total;
+        }
+    }
+    return -1;
+}
+API(frameDone)(JNIEnv *e,jclass cls,jint limitMillis) {
+    static const char table[]="/proc/interrupts";
+    char text[8192];
+    long fd=call3(5,(long)table,0,0);
+    if (fd<0) return -1;
+    long before=framesDone(fd,text,sizeof(text));
+    jint from=micros(),last=from,at=-1;
+    while (before>=0 && ((last-from)&0x7fffffff)<limitMillis*1000) {
+        nap(150000);
+        long count=framesDone(fd,text,sizeof(text));
+        jint now=micros();
+        // One look takes over a millisecond, so the frame came between the last two on average.
+        // After a longer interruption nobody can say when, so report nothing.
+        if (count!=before) {
+            int doubt=(now-last)&0x7fffffff;
+            if (doubt<2500) at=(now-doubt/2)&0x7fffffff;
+            break;
+        }
+        last=now;
+    }
+    call3(6,fd,0,0);
+    return at;
+}
+
 // Keeps the bus busy with one read of the system mode register, so a command from the camera
 // driver waits until this ends. Clocks out extra bytes and writes nothing to the processor.
-API(ispState)(JNIEnv *e,jclass cls) { return holding | waiting<<1; }
-API(ispHold)(JNIEnv *e,jclass cls,jint bytes) {
+static long occupy(long fd,int bytes) {
     static unsigned char ask[5]={5,1,0x00,0x0b,1}, sink[4096];
     struct { unsigned short addr,flags,len; unsigned char *data; } msg[2]={{0x1f,0,5,ask},{0x1f,1,0,sink}};
     struct { void *list; unsigned count; } job={msg,2};
-    static const char bus[]="/dev/i2c-0";
-    if (bytes<2 || bytes>(jint)sizeof(sink)) return -1;
+    if (bytes<2 || bytes>(int)sizeof(sink)) return -1;
     msg[1].len=(unsigned short)bytes;
-    long fd=call3(5,(long)bus,2,0);
-    if (fd<0) return (jint)fd;
     holding=1;
     long sent=call3(54,fd,0x0707,(long)&job);
     holding=0;
+    return sent;
+}
+API(ispState)(JNIEnv *e,jclass cls) { return holding | waiting<<1; }
+API(ispHold)(JNIEnv *e,jclass cls,jint bytes) {
+    static const char bus[]="/dev/i2c-0";
+    long fd=call3(5,(long)bus,2,0);
+    if (fd<0) return (jint)fd;
+    long sent=occupy(fd,bytes);
     call3(6,fd,0,0);
     return (jint)sent;
 }
+// The same between two moments, given as micros() counts them. Waits here, because Java can pause
+// its own threads. Returns how many microseconds late it ended, or a large negative number on failure.
+API(ispHoldUntil)(JNIEnv *e,jclass cls,jint from,jint to) {
+    static const char bus[]="/dev/i2c-0";
+    long fd=call3(5,(long)bus,2,0);
+    if (fd<0) return -100000000;
+#define AHEAD(t) ((int)((unsigned)((t)-micros())<<1)>>1)
+    int left;
+    while ((left=AHEAD(from))>0 && left<500000) nap(left>1500 ? 1000000 : left>300 ? 150000 : 20000);
+    // The bus is slower when the CPU is busy. So hold three quarters of the time, measure, and hold
+    // again. This thread outranks the camera driver's, which cannot get in between.
+    long sent=2;
+    int rate=310; // Tenths of a microsecond per byte.
+    while (sent==2 && (left=AHEAD(to))>150 && left<130000) {
+        int bytes=(left>4000 ? left*3/4 : left)*10/rate;
+        if (bytes<2) break;
+        if (bytes>4000) bytes=4000;
+        jint before=micros();
+        sent=occupy(fd,bytes);
+        if (bytes>60) rate=(int)((micros()-before)&0x7fffffff)*10/bytes;
+        if (rate<200 || rate>600) rate=310;
+    }
+    int late=-AHEAD(to);
+#undef AHEAD
+    call3(6,fd,0,0);
+    return sent==2 ? late : -100000000;
+}
+#endif
+
+// Panorama. Panorama.java owns the arrays.
+#ifndef HOST_TEST
+#define PANORAMA_JNI
+#include "stitch.h"
+#endif

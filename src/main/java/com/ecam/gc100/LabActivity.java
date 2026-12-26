@@ -39,7 +39,6 @@ public class LabActivity extends Activity {
     private StringBuilder report = new StringBuilder();
     private volatile boolean started = false;
     private SurfaceTexture preview;
-    static final FrameClock CLOCK = new FrameClock();
     private File ispdDir, cmdFile, statFile, resFile;
 
     @Override
@@ -70,7 +69,7 @@ public class LabActivity extends Activity {
                 new Thread(new Runnable() {
                     @Override public void run() {
                         String test = getIntent().getStringExtra("test");
-                        if ("burst".equals(test) || "single".equals(test) || "stages".equals(test) || "mixed".equals(test) || "ladder".equals(test)) {
+                        if ("burst".equals(test) || "single".equals(test) || "stages".equals(test) || "mixed".equals(test) || "list".equals(test) || "ladder".equals(test)) {
                             SpeedLab.run(test,st,getIntent().getExtras());
                             finish();
                         } else if ("fastsun".equals(test)) {
@@ -98,7 +97,7 @@ public class LabActivity extends Activity {
             }
             @Override public void onSurfaceChanged(GL10 gl, int w, int h) {}
             @Override public void onDrawFrame(GL10 gl) {
-                try { if (preview != null) { preview.updateTexImage(); CLOCK.add(preview.getTimestamp()); } } catch (RuntimeException ignored) {}
+                try { if (preview != null) preview.updateTexImage(); } catch (RuntimeException ignored) {}
             }
         });
         root.addView(glv, new FrameLayout.LayoutParams(-1, -1));

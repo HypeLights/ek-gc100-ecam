@@ -28,6 +28,7 @@ local.properties
 tests/*.txt
 *.jpg
 *.jpeg
+!docs/images/*.jpg
 *.dng
 *.raw
 *.zip

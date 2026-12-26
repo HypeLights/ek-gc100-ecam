@@ -67,7 +67,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     private static final String TAG = "GC100V7";
-    private static final String PREFS = "ecam_v6_prefs";
+    static final String PREFS = "ecam_v6_prefs";
     public static volatile boolean isForeground = false;
     private volatile long launchAt;
     private boolean fromStock, receivedWindowFocus;
@@ -95,7 +95,9 @@ public class MainActivity extends Activity {
     private static final int MODE_DOUBLE = 3; // Handheld 2X Ghost Double Exposure
     private static final int MODE_SLIT = 4;   // Ultra-fine 60fps Slit-Scan
 
-    private static final String[] MODE_SHORT = {"16 MP", "Video", "Rapid", "Double", "Slit scan"};
+    private static final int MODE_PANO = 5;   // Panorama from separate 16 MP photos
+
+    private static final String[] MODE_NAMES = {"Photo", "Video", "Rapid", "Double", "Slit scan", "Pano"};
 
     private static final int[] PRIME_STEPS = {0, 2, 4, 6, 10, 15};
 
@@ -118,12 +120,13 @@ public class MainActivity extends Activity {
     private static final String[] WB_MODES = {"auto", "daylight", "cloudy-daylight", "temperature", "temperature", "temperature", "temperature"};
     private static final int[] WB_KELVINS = {-1, -1, -1, 3200, 4500, 5500, 7000};
     private static final String[] AF_LABELS = {"CAF", "AF-S", "Macro", "INF"};
-    private static final String[] AF_NAMES = {"Continuous", "Single", "Macro", "Infinity"};
+    private static final String[] AF_NAMES = {"Always", "Once", "Macro", "Infinity"};
+    private static final String[] AF_HINTS = {"Keeps focusing on the middle", "Focuses when you press, then holds", "For things right in front of the lens", "For landscapes and the night sky"};
     private static final String[] WB_NAMES = {"Auto", "Daylight", "Cloudy", "3200K", "4500K", "5500K", "7000K"};
     private static final int[] TIMER_SECS = {0, 2, 5};
     private static final String[] STEADY_LABELS = {"Auto", "On", "Off"};
     private static final String[] XENON_LABELS = {"Off", "Night", "E-sync"};
-    private static final String[] XENON_SUBS = {"Rolling shutter", "Native TTL flash", "Rolling strobe"};
+    private static final String[] XENON_HINTS = {"Never fires", "For dark rooms. Raise the flash first", "Experimental. Fires with the silent shutter"};
     private static final String[] FLASH_PWR_LABELS = {"1/4", "1/2", "3/4", "Full"};
 
     // Keep the two extended electronic speeds and expose every native stop.
@@ -143,11 +146,12 @@ public class MainActivity extends Activity {
 
     private static final String[] SHARP_LABELS = {"Organic", "Standard", "Crisp"};
     private static final int[] SHARP_REGS = {1, 3, 5};
-    private static final String[] MIN_TV_LABELS = {"Off", "1/f AUTO", "1/60", "1/125", "1/250", "1/500"};
-    private static final String[] MIN_TV_SHORT = {"Off", "1/f", "1/60", "1/125", "1/250", "1/500"};
-    private static final String[] PROGRAMS={"Auto","Tv","ISO","M"};
+    private static final String[] MIN_TV_LABELS = {"Off", "Auto", "1/60", "1/125", "1/250", "1/500"};
+    private static final String[] PROGRAMS={"Auto","Shutter","ISO","Manual"};
+    private static final String[] PROGRAM_HINTS={"The camera picks both","You pick the shutter speed","You pick the ISO","You pick both"};
     private static final String[] MAX_ISO_LABELS = {"3200", "5000", "H10K", "400", "800", "1600"};
     private static final int[] MAX_ISO_VALS = {3200, 5000, 10000, 400, 800, 1600};
+    private static final int[] MAX_ISO_ORDER = {3, 4, 5, 0, 1, 2}; // From low to high. Saved settings keep their numbers.
 
     private static final int TRAY_NONE = 0;
     private static final int TRAY_FILM = 1;
@@ -180,14 +184,13 @@ public class MainActivity extends Activity {
 
     // Floating modern top bar (Mode/Film pill + Always-On Flash Pill + optional PRO status chips)
     private LinearLayout topBarRow;
-    private LinearLayout topModePill;
     private FinderControls.ZoomRing zoomRing;
     private final Button[] recipeButtons = new Button[3];
     private volatile int proofGeneration;
     private int[] filmSample;
     private FinderControls.FilmFrame[] filmFrames;
     private int filmReturnX=-1;
-    private TextView topModeTxt, topLookTxt;
+    private TextView modeKey, topLookTxt;
     private LinearLayout topFlashPill;
     private FlashBoltView topFlashIcon;
     private TextView topFlashTxt;
@@ -206,11 +209,9 @@ public class MainActivity extends Activity {
             HudOverlayView.GUIDE_EV, HudOverlayView.GUIDE_CENTER
     };
     private static final String[] GUIDE_NAMES = {"Grid", "Level", "Histogram", "EV scale", "Center"};
-    private final Button[] guideBtns = new Button[GUIDE_BITS.length];
     private static final String[] FRAMES={"Full","1:1","3:2","2.39:1"};
     private int frameIdx;
     private boolean zebra;
-    private LinearLayout tileFrame, tileZebra;
     private int proGuides = HudOverlayView.GUIDES_DEFAULT;
     private LevelSensor levelSensor;
     private TextView recBanner;
@@ -219,7 +220,6 @@ public class MainActivity extends Activity {
     // Auto Eco-Idle Power Saver (v10.0)
     private FrameLayout ecoSleepOverlay;
     private TextView ecoSleepPctTxt;
-    private Button sysEcoBtn;
     private int battPct = 100;
     private boolean battCharging = false;
     private boolean ecoIdleEnabled = true;
@@ -258,7 +258,7 @@ public class MainActivity extends Activity {
     private LinearLayout bottomDock;
     private TextView dockLblTv, dockValTv;
     private TextView dockLblFnum, dockValFnum;
-    private TextView dockValIso, dockValEv, dockValFocal, dockLblEv;
+    private TextView dockValIso, dockValEv, dockValFocal, dockLblEv, dockLblFocal;
     private float displayEv;
     private float dockSwipeDownX = 0f, dockSwipeDownY = 0f;
     private int dockSwipeStartEv = 0;
@@ -284,19 +284,61 @@ public class MainActivity extends Activity {
     private Button qBtn;
     private FinderControls.RailKey infoBtn;
 
-    // Simplified Modern 2-Page Q Dashboard (with active amber tile glow!)
+    // Settings, the choice of mode, and help share one drawer.
     private FrameLayout qOverlay;
     private FrameLayout qCardWrap;
-    private LinearLayout qMainPage, qSysPage;
-    private Button[] qModeBtns = new Button[5];
-    private LinearLayout tileLook, tileTv, tileIso, tileWb, tileAf, tileXenon, tileSteady;
-    private LinearLayout tileRes, tileDr, tileSharp, tileSlit, tileSound, tileDefCam, tileBoot;
-    private TextView qValLook, qValTv, qValIso, qValWb, qValAf, qValXenon, qValSteady;
-    private TextView qValRes, qValDr, qValSharp, qValSlit, qValSound, qValDefCam, qValBoot;
+    private SettingsPanel settings;
+    private SettingsPanel.Modes modes;
+    private View helpPage;
+    private static final int PAGE_EXPOSURE=1, PAGE_SCREEN=3;
 
     // Viewfinder gesture tracking (Swipe-Up for Filmstrip, Double-Tap for Center CAF)
     private float vfDownX = 0f, vfDownY = 0f;
+    private FinderTools.Loupe loupe;
+    private final Runnable inspectFocus=new Runnable() {
+        @Override public void run() {
+            if (!resumed || vfDismissGesture || busy.get() || !photoView() || panorama!=null ||
+                    ecoSleeping || reviewRequested || reviewLayer!=null || activeTray!=TRAY_NONE ||
+                    qOverlay.getVisibility()==View.VISIBLE || halfHeld || shutterHeld) return;
+            lastVfTapMs=0;
+            moveLoupe(vfDownX,vfDownY);
+        }
+    };
+
+    private void moveLoupe(float x,float y) {
+        loupe=new FinderTools.Loupe(glView.getViewportX(),glView.getViewportY(),
+                glView.getViewportW(),glView.getViewportH(),Math.round(x),Math.round(y),loupe);
+        glView.setLoupe(loupe);
+        hudView.setLoupe(loupe);
+    }
+
+    private void cancelInspection() {
+        uiHandler.removeCallbacks(inspectFocus);
+        if (loupe!=null) {
+            loupe=null;
+            glView.setLoupe(null);
+            hudView.setLoupe(null);
+            vfDismissGesture=true;
+        }
+    }
     private long lastVfTapMs = 0L;
+    // Touch shutter, and the focus point a tap leaves behind for every later shot. The point returns to
+    // the center when the camera opens or the mode changes.
+    private boolean touchShutter;
+    private FinderControls.RailKey touchKey;
+    private volatile float afX=.5f, afY=.5f;
+    private volatile boolean afMoved; // Not focused there yet.
+    private boolean onePhoto; // The latest press was a tap on the picture.
+    // Panorama. The guide says when the camera is aimed, and every photo takes the normal 16 MP path.
+    private volatile PanoShoot panorama;
+    private volatile AimGuide aim;
+    private TurnSensor turnSensor;
+    private volatile float tilt;
+    private volatile boolean tiltKnown;
+    private final AtomicBoolean aimQueued=new AtomicBoolean();
+    private final java.util.LinkedList<PanoramaJob> joinQueue=new java.util.LinkedList<PanoramaJob>();
+    private boolean joining;
+    private volatile int joinPercent=-1;
     private float lastVfX, lastVfY;
     // A tap that only dismisses a panel must not also focus or open the filmstrip.
     private boolean vfDismissGesture = false;
@@ -326,6 +368,8 @@ public class MainActivity extends Activity {
     // Persisted preferences
     private int currentMode = MODE_PHOTO;
     private int currentLook = FilmLooks.LOOK_STD;
+    private int previousLook=-1;
+    private int beforeClean=HudOverlayView.INFO_CLEAN;
     private int currentEv = 0;
     private int isoIdx = 0;
     private int wbIdx = 0;
@@ -334,7 +378,6 @@ public class MainActivity extends Activity {
     private int steadyMode = 0;
     private int driveMode = DrivePolicy.QUICK;
     private volatile boolean fastReady; // The direct ISP line is open, which needs root.
-    private TextView qValDrive;
     // One press during a capture is kept and fired as soon as the camera is ready.
     private volatile boolean capturing, pendingShot, shutterHeld;
     private volatile QuickBurst activeBurst;
@@ -348,6 +391,20 @@ public class MainActivity extends Activity {
     private volatile long focusedAt, focusTriedAt;
     private volatile int focusedZoom;
     private ExposurePlanner.Plan lastPlan;
+    // The last reading, for a shot fired before the camera has measured again.
+    private volatile ExposurePlanner.Meter lastMeter;
+    private volatile int lastMeterEv;
+    private long meterWaitUntil; // A press waits for the meter until then, or 0.
+    private int zoomRetries;
+    private static final long METER_WAIT_MS=1200;
+    private static final String[] MAINS_LABELS={"Auto","50 Hz","60 Hz"};
+    private int mainsIdx;
+    // Focus ahead of the press. See DrivePolicy.focusAhead.
+    private boolean focusAhead=true;
+    private volatile boolean dropFocusAhead, aheadFresh;
+    private volatile long aheadAt, zoomMovedAt;
+    private final AtomicBoolean aheadQueued=new AtomicBoolean();
+    private volatile boolean glimpsed; // The corner already shows the viewfinder's copy of this photo.
     private String lastPlanKey;
     private long lastPlanAt;
     private boolean hiRes16Mp = true;
@@ -480,8 +537,11 @@ public class MainActivity extends Activity {
 
         loadPrefs();
         recoverQuickFrames();
+        recoverPanoramas();
+        turnSensor=new TurnSensor(this,onTurn);
         handleLaunchIntent(getIntent());
         gyroTrigger = new GyroSteadyTrigger(this);
+        if (MediaIndex.studio(this)) gyroTrigger.whenStill(focusAheadCheck);
         buildUi();
         glView.setFilmLook(currentLook);
         glView.setGrainLevel(grainLevel);
@@ -491,7 +551,7 @@ public class MainActivity extends Activity {
         hudView.setGuides(proGuides);
         hudView.setInfoLevel(savedInfoLevel);
         levelSensor = new LevelSensor(this, new LevelSensor.Listener() {
-            @Override public void onLevel(float deg, boolean valid) { hudView.setLevel(deg, valid); }
+            @Override public void onLevel(float deg, boolean valid) { tilt=deg; tiltKnown=valid; hudView.setLevel(deg, valid); }
         });
         applyInfoScreenLayout();
         refreshAllUi();
@@ -546,8 +606,12 @@ public class MainActivity extends Activity {
 
     private void loadPrefs() {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-        currentMode = clampIdx(sp.getInt("mode", MODE_PHOTO), MODE_SHORT.length);
+        currentMode = clampIdx(sp.getInt("mode", MODE_PHOTO), MODE_NAMES.length);
         currentLook = clampIdx(sp.getInt("look", FilmLooks.LOOK_STD), FilmLooks.LOOK_NAMES.length);
+        previousLook=sp.getInt("previous_look",-1);
+        if (previousLook<0 || previousLook>=FilmLooks.LOOK_NAMES.length || previousLook==currentLook)
+            previousLook=-1;
+        beforeClean=sp.getBoolean("clean_from_pro",false) ? HudOverlayView.INFO_PRO : HudOverlayView.INFO_CLEAN;
         isoIdx = clampIdx(sp.getInt("iso", 0), ISO_VALS.length);
         wbIdx = clampIdx(sp.getInt("wb", 0), WB_LABELS.length);
         afModeIdx = clampIdx(sp.getInt("af", 0), AF_LABELS.length);
@@ -578,6 +642,9 @@ public class MainActivity extends Activity {
         savedInfoLevel = clampIdx(sp.getInt("info", HudOverlayView.INFO_CLEAN), 3);
         frameIdx=clampIdx(sp.getInt("frame_guide",0),FRAMES.length);
         zebra=sp.getBoolean("zebra",false);
+        mainsIdx=clampIdx(sp.getInt("mains",0),MAINS_LABELS.length);
+        focusAhead=sp.getBoolean("focus_ahead",true);
+        touchShutter=sp.getBoolean("touch_shutter",false);
         proGuides = sp.getInt("pro_guides", HudOverlayView.GUIDES_DEFAULT) & 31;
     }
 
@@ -621,6 +688,8 @@ public class MainActivity extends Activity {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putInt("mode", currentMode)
                 .putInt("look", currentLook)
+                .putInt("previous_look",previousLook)
+                .putBoolean("clean_from_pro",beforeClean==HudOverlayView.INFO_PRO)
                 .putInt("iso", isoIdx)
                 .putInt("wb", wbIdx)
                 .putInt("af", afModeIdx)
@@ -649,6 +718,9 @@ public class MainActivity extends Activity {
                 .putInt("pro_guides", proGuides)
                 .putInt("frame_guide",frameIdx)
                 .putBoolean("zebra",zebra)
+                .putInt("mains",mainsIdx)
+                .putBoolean("focus_ahead",focusAhead)
+                .putBoolean("touch_shutter",touchShutter)
                 .apply();
     }
 
@@ -668,7 +740,7 @@ public class MainActivity extends Activity {
         // 1. Live GPU Film-Look Viewfinder (gallery-aligned left of right rail!)
         glView = new CameraGlView(this);
         glView.setRightInset(0);
-        glView.setPreviewAspect(currentMode == MODE_PHOTO ? (4f / 3f) : (16f / 9f));
+        glView.setPreviewAspect(photoView() ? (4f / 3f) : (16f / 9f));
         glView.setSurfaceListener(new CameraGlView.SurfaceListener() {
             @Override
             public void onSurfaceTextureReady(SurfaceTexture st) {
@@ -680,12 +752,19 @@ public class MainActivity extends Activity {
         cameraRoot.addView(glView,new FrameLayout.LayoutParams(-1,-1));
         cameraRoot.addView(shootingControls,new FrameLayout.LayoutParams(-1,-1));
 
-        // 2. Canon EOS R5 HUD Overlay + Smart Viewfinder Gestures (Tap=AF, DoubleTap=Center CAF, SwipeUp=Filmstrip!)
+        // Disambiguate tap focus, a held detail check, and directional gestures.
         hudView = new HudOverlayView(this);
         hudView.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                int action=event.getActionMasked();
+                if (action==MotionEvent.ACTION_POINTER_DOWN) {
+                    cancelInspection();
+                    vfDismissGesture=true;
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_DOWN) {
+                    cancelInspection();
                     vfDismissGesture = false;
                     if (qOverlay.getVisibility() == View.VISIBLE) {
                         toggleQMenu(false);
@@ -699,25 +778,55 @@ public class MainActivity extends Activity {
                     }
                     vfDownX = event.getX();
                     vfDownY = event.getY();
+                    int x=glView.getViewportX(), y=glView.getViewportY();
+                    if (photoView() && panorama==null && vfDownX>=x && vfDownY>=y &&
+                            vfDownX<x+glView.getViewportW() && vfDownY<y+glView.getViewportH())
+                        uiHandler.postDelayed(inspectFocus,420);
                     return true;
-                } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+                } else if (action==MotionEvent.ACTION_MOVE) {
+                    if (loupe!=null) moveLoupe(event.getX(),event.getY());
+                    else if (Math.hypot(event.getX()-vfDownX,event.getY()-vfDownY)>24)
+                        uiHandler.removeCallbacks(inspectFocus);
+                    return true;
+                } else if (action==MotionEvent.ACTION_CANCEL) {
+                    cancelInspection();
                     vfDismissGesture = false;
                     return true;
-                } else if (event.getAction() == MotionEvent.ACTION_UP) {
+                } else if (action==MotionEvent.ACTION_UP) {
+                    cancelInspection();
                     if (vfDismissGesture) {
                         vfDismissGesture = false;
                         return true;
                     }
                     float dx = event.getX() - vfDownX;
                     float dy = event.getY() - vfDownY;
-                    if (dy < -95f && Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                    int gesture=FinderTools.gesture(dx,dy,event.getEventTime()-event.getDownTime());
+                    if (gesture!=FinderTools.TAP) {
                         lastVfTapMs=0;
-                        if (hudView.getInfoLevel() != HudOverlayView.INFO_PURE) {
-                            openTray(TRAY_FILM);
+                        if (busy.get() || videoRecorder.isRecording() || slitActive || panorama!=null || halfHeld) return true;
+                        if (gesture==FinderTools.CLEAN) toggleCleanView();
+                        else if (gesture==FinderTools.FILM && hudView.getInfoLevel()!=HudOverlayView.INFO_PURE)
+                            openTray(TRAY_FILM,true);
+                        else if (gesture==FinderTools.SWAP && photoView()) {
+                            if (previousLook<0) openTray(TRAY_FILM);
+                            else {
+                                selectFilmLook(previousLook);
+                                if (hudView.getInfoLevel()==HudOverlayView.INFO_PURE)
+                                    showToast(FilmLooks.DISPLAY_NAMES[currentLook]);
+                            }
                         }
                         return true;
                     }
-                    if (Math.hypot(dx,dy)>=28f) { lastVfTapMs=0; return true; }
+                    if (panorama!=null) return true;
+                    if (FinderTools.shoots(touchShutter,touchShoots(),event.getX(),event.getY(),glView.getViewportX(),
+                            glView.getViewportY(),glView.getViewportW(),glView.getViewportH())) {
+                        lastVfTapMs=0;
+                        float[] at=glView.mapTouchToViewport(event.getX(),event.getY());
+                        // The photo waits behind the focus on the camera's own thread.
+                        if (afModeIdx!=3) triggerTouchFocus(at[0],at[1]);
+                        onShutterPressed(true);
+                        return true;
+                    }
                     long now = event.getEventTime();
                     if (lastVfTapMs>0 && now-lastVfTapMs<320L &&
                             Math.hypot(event.getX()-lastVfX,event.getY()-lastVfY)<60f) {
@@ -747,33 +856,26 @@ public class MainActivity extends Activity {
         topBarRow.setBackgroundDrawable(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xa6000000,0x58000000,0}));
 
-        topModePill = new LinearLayout(this);
-        topModePill.setOrientation(LinearLayout.HORIZONTAL);
-        topModePill.setGravity(Gravity.CENTER_VERTICAL);
-        topModePill.setPadding(20, 0, 22, 0);
+        // What is being shot, then on which film. Both open a choice.
+        modeKey=new DropKey(this);
+        modeKey.setContentDescription("Mode");
+        modeKey.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openPanel(modes); }
+        });
+        LinearLayout.LayoutParams mkLp=new LinearLayout.LayoutParams(-2,54);
+        mkLp.leftMargin=12;
+        topBarRow.addView(modeKey,mkLp);
+        attachPressFeel(modeKey);
 
-        topModeTxt = new TextView(this);
-        topModeTxt.setTextSize(10f);
-        topModeTxt.setTypeface(UiType.body);
-        topModeTxt.setShadowLayer(4,0,1,Color.BLACK);
-
-        topLookTxt = new TextView(this);
-        topLookTxt.setTextColor(Color.WHITE);
-        topLookTxt.setTextSize(15f);
-        topLookTxt.setSingleLine(true);
-        topLookTxt.setTypeface(UiType.heading);
-        topLookTxt.setShadowLayer(5,0,1,Color.BLACK);
-        topModePill.addView(topLookTxt);
-        topModePill.addView(topModeTxt,marginLp(18,2,0,0));
-
-        attachPressFeel(topModePill);
-        topModePill.setOnClickListener(new View.OnClickListener() {
+        topLookTxt=new DropKey(this);
+        topLookTxt.setContentDescription("Film");
+        topLookTxt.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleTray(TRAY_FILM); }
         });
-        topModePill.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override public boolean onLongClick(View v) { toggleQMenu(true); return true; }
-        });
-        topBarRow.addView(topModePill, new LinearLayout.LayoutParams(-2, 58));
+        LinearLayout.LayoutParams tlLp=new LinearLayout.LayoutParams(-2,54);
+        tlLp.leftMargin=10;
+        topBarRow.addView(topLookTxt,tlLp);
+        attachPressFeel(topLookTxt);
 
         // 1-Tap Main-Screen Flash Pill (always accessible in Clean & Pro HUD; tap=Flash Tray, long-press=quick cycle!)
         topFlashPill = new LinearLayout(this);
@@ -918,7 +1020,7 @@ public class MainActivity extends Activity {
         dockValTv = (TextView) segTv.getChildAt(1);
         attachDockControl(segTv, new Runnable() {
             @Override public void run() {
-                if (currentMode == MODE_PHOTO && hiRes16Mp) toggleTray(TRAY_TV);
+                if (stillControls()) toggleTray(TRAY_TV);
                 else showToast("Manual shutter needs 16 MP photo mode");
             }
         }, new Runnable() {
@@ -931,7 +1033,7 @@ public class MainActivity extends Activity {
         dockLblFnum = (TextView) segF.getChildAt(0);
         dockValFnum = (TextView) segF.getChildAt(1);
         attachDockControl(segF, new Runnable() {
-            @Override public void run() { if (stillControls()) toggleTray(TRAY_EXPOSURE); else showToast("Fixed wide-open iris"); }
+            @Override public void run() { if (stillControls()) toggleTray(TRAY_EXPOSURE); else showToast("Automatic in this mode"); }
         }, new Runnable() {
             @Override public void run() { if (stillControls() && program() != 0) selectProgram(0); }
         }, false);
@@ -957,6 +1059,7 @@ public class MainActivity extends Activity {
         }, true);
 
         LinearLayout segMm = makeReadout("Lens", "23mm");
+        dockLblFocal = (TextView) segMm.getChildAt(0);
         dockValFocal = (TextView) segMm.getChildAt(1);
         attachDockControl(segMm, new Runnable() {
             @Override public void run() { jumpNextPrimeFocal(); }
@@ -974,6 +1077,27 @@ public class MainActivity extends Activity {
         dockLp.gravity = Gravity.BOTTOM;
         dockLp.setMargins(26, 0, RIGHT_RAIL_W + 24, 12);
         root.addView(bottomDock, dockLp);
+
+        // Touch shutter, in the lower left of the picture as on Canon's screens.
+        touchKey=new FinderControls.RailKey(this,FinderControls.RailKey.TOUCH,"Touch shutter");
+        attachPressFeel(touchKey);
+        touchKey.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                touchShutter=!touchShutter;
+                lastVfTapMs=0;
+                savePrefs();
+                updateTouchKey();
+                showToast(touchShutter ? "Touch shutter on · tap to focus and shoot" : "Touch shutter off · tap to focus");
+            }
+        });
+        touchKey.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                centerFocusPoint();
+                showToast("Center AF");
+                return true;
+            }
+        });
+        root.addView(touchKey,new FrameLayout.LayoutParams(84,84,Gravity.BOTTOM | Gravity.LEFT));
 
         // 8. Animated Slide-Up Tactile Tray (Filmstrip / Precision Scrubbers)
         bottomTray = new LinearLayout(this) {
@@ -1114,7 +1238,7 @@ public class MainActivity extends Activity {
         rightRail.setOrientation(LinearLayout.VERTICAL);
         rightRail.setGravity(Gravity.CENTER_HORIZONTAL);
         rightRail.setPadding(4, 10, 4, 18);
-        rightRail.setBackgroundColor(currentMode==MODE_PHOTO ? Color.BLACK : 0x79000000);
+        rightRail.setBackgroundColor(photoView() ? Color.BLACK : 0x79000000);
 
         // Battery: small and out of the frame, at the top of the shutter rail.
         // Tap for details, hold for standby.
@@ -1140,7 +1264,7 @@ public class MainActivity extends Activity {
         });
         railBattRow.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
-                if (!videoRecorder.isRecording() && !busy.get() && !slitActive) {
+                if (!videoRecorder.isRecording() && !busy.get() && !slitActive && panorama==null) {
                     enterEcoSleep();
                 }
                 return true;
@@ -1195,7 +1319,7 @@ public class MainActivity extends Activity {
 
         rightRail.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
 
-        qBtn = new FinderControls.RailKey(this,FinderControls.RailKey.ADJUST,"Shooting settings");
+        qBtn = new FinderControls.RailKey(this,FinderControls.RailKey.ADJUST,"Settings");
         attachPressFeel(qBtn);
         qBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1216,9 +1340,8 @@ public class MainActivity extends Activity {
         infoBtn.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
                 closeTray();
-                toggleQMenu(true);
-                qMainPage.setVisibility(View.GONE);
-                qSysPage.setVisibility(View.VISIBLE);
+                openPanel(settings);
+                settings.show(PAGE_SCREEN);
                 return true;
             }
         });
@@ -1273,7 +1396,7 @@ public class MainActivity extends Activity {
         setContentView(cameraRoot);
     }
 
-    // Shooting and camera settings drawer.
+    // The drawer on the right.
 
     private FrameLayout buildShootingDrawer() {
         FrameLayout scrim = new FrameLayout(this);
@@ -1288,394 +1411,270 @@ public class MainActivity extends Activity {
         qCardWrap.setBackgroundColor(0xff141413);
         qCardWrap.setClickable(true);
 
-        // PAGE 1: MAIN SHOOTING CONTROLS
-        qMainPage = new LinearLayout(this);
-        qMainPage.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout hdr1 = new LinearLayout(this);
-        hdr1.setOrientation(LinearLayout.HORIZONTAL);
-        hdr1.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t1 = new TextView(this);
-        t1.setText("Shooting");
-        t1.setTextColor(0xfff6f2e9);
-        t1.setTextSize(22f);
-        t1.setTypeface(UiType.heading);
-        hdr1.addView(t1, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button done1 = textAction("Done",Color.WHITE, 14f);
-        done1.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleQMenu(false); }
+        View.OnClickListener done=new View.OnClickListener() { @Override public void onClick(View v) { toggleQMenu(false); } };
+        settings=buildSettings(done);
+        modes=new SettingsPanel.Modes(this,done);
+        SettingsPanel.Picked pick=new SettingsPanel.Picked() {
+            @Override public void mode(int id) { toggleQMenu(false); if (id!=currentMode) switchMode(id); }
+        };
+        modes.add(MODE_PHOTO,SettingsPanel.ICON_PHOTO,"Photo","16 MP with every control",pick);
+        modes.add(MODE_PANO,SettingsPanel.ICON_PANO,"Pano","Aim at the dots. The photos become one wide picture",pick);
+        modes.add(MODE_VIDEO,SettingsPanel.ICON_VIDEO,"Video","1080p with sound",pick);
+        modes.add(MODE_RAPID,SettingsPanel.ICON_RAPID,"Rapid","Small photos without any delay",pick);
+        modes.add(MODE_DOUBLE,SettingsPanel.ICON_DOUBLE,"Double","Two photos on top of each other",pick);
+        modes.add(MODE_SLIT,SettingsPanel.ICON_SLIT,"Slit scan","Draws the scene line by line, so movement bends",pick);
+        helpPage=SettingsPanel.help(this,new View.OnClickListener() {
+            @Override public void onClick(View v) { SettingsPanel.swap(qCardWrap,settings); }
+        },new String[][]{
+            {"Tap","Focus there. Later photos use the same point."},
+            {"Tap twice","Focus in the middle again."},
+            {"Hold and drag","Look closer at 3×. Mint marks sharp edges."},
+            {"Swipe up","Films, your pinned ones first. Hold a film to pin it."},
+            {"Swipe sideways","Switch between your last two films."},
+            {"Swipe down","Hide everything but the picture, and back."},
+            {"Hold a readout","Put shutter, ISO, EV or lens back to normal."},
+            {"Drag EV","Brighter or darker."},
+            {"Hold A, B or C","Save the look you have now (Settings, Picture)."}
         });
-        hdr1.addView(done1, new LinearLayout.LayoutParams(112, 64));
-        qMainPage.addView(hdr1, marginLpFull(4, 0, 0, 6));
-
-        // Direct mode selection.
-        LinearLayout modeTrack = new LinearLayout(this);
-        modeTrack.setOrientation(LinearLayout.HORIZONTAL);
-        modeTrack.setPadding(0,8,0,8);
-        for (int i = 0; i < 5; i++) {
-            final int idx = i;
-            Button mb = textAction(MODE_SHORT[i],Color.WHITE, 14.5f);
-            mb.setSingleLine(true);
-            mb.setTextSize(13f);
-            mb.setPadding(0,0,0,0);
-            mb.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { switchMode(idx); toggleQMenu(false); }
-            });
-            qModeBtns[i] = mb;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 56, 1f);
-            if (i < 4) lp.rightMargin = 6;
-            modeTrack.addView(mb, lp);
-        }
-        qMainPage.addView(modeTrack, marginLpFull(0, 0, 0, 16));
-
-        // Exposure and color.
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        tileLook = setting(row1,"Film","Standard",new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_FILM); }
-        });
-        qValLook = (TextView) tileLook.getChildAt(1);
-        attachTileReset(tileLook, new Runnable() {
-            @Override public void run() {
-                selectFilmLook(FilmLooks.LOOK_STD);
-                showToast("Film look reset · " + FilmLooks.LOOK_NAMES[FilmLooks.LOOK_STD]);
-            }
-        });
-
-        tileTv = setting(row1,"Shutter","Auto",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                toggleQMenu(false);
-                if (currentMode == MODE_PHOTO && hiRes16Mp) openTray(TRAY_TV);
-                else showToast("Manual shutter needs 16 MP photo mode");
-            }
-        });
-        qValTv = (TextView) tileTv.getChildAt(1);
-        attachTileReset(tileTv, new Runnable() {
-            @Override public void run() {
-                if (stillControls() && tvIdx != 0) { selectShutterSpeed(0); showToast("Shutter auto"); }
-            }
-        });
-
-        tileIso = setting(row1,"ISO","Auto",new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_ISO); }
-        });
-        qValIso = (TextView) tileIso.getChildAt(1);
-        attachTileReset(tileIso, new Runnable() {
-            @Override public void run() { if (isoIdx != 0 && !busy.get()) { selectIso(0); showToast("ISO auto"); } }
-        });
-
-        tileWb = setting(row1,"White balance","AWB",new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_WB); }
-        });
-        qValWb = (TextView) tileWb.getChildAt(1);
-        attachTileReset(tileWb, new Runnable() {
-            @Override public void run() { resetWhiteBalance(); }
-        });
-
-        // Shooting and setup.
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        tileAf = setting(row2,"Focus","CAF",new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleQMenu(false); openTray(TRAY_FOCUS); }
-        });
-        qValAf = (TextView) tileAf.getChildAt(1);
-        attachTileReset(tileAf, new Runnable() {
-            @Override public void run() { selectAfMode(0); }
-        });
-
-        tileXenon = setting(row2,"Flash","Off",new View.OnClickListener() {
-            @Override public void onClick(View v) { cycleXenonMode(); }
-        });
-        qValXenon = (TextView) tileXenon.getChildAt(1);
-        attachTileReset(tileXenon, new Runnable() {
-            @Override public void run() { if (xenonMode != 0) setXenonMode(0); }
-        });
-
-        LinearLayout tileDrive = setting(row2,"Drive","Quick",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean askAgain=driveMode!=DrivePolicy.QUALITY && !fastReady;
-                selectDrive(askAgain ? driveMode : (driveMode + 1) % DrivePolicy.LABELS.length);
-            }
-        });
-        qValDrive = (TextView) tileDrive.getChildAt(1);
-        attachTileReset(tileDrive, new Runnable() {
-            @Override public void run() { selectDrive(DrivePolicy.QUICK); }
-        });
-
-        setting(row2,"Camera settings","›",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                qMainPage.setVisibility(View.GONE);
-                qSysPage.setVisibility(View.VISIBLE);
-            }
-        });
-        addSettingsColumns(qMainPage,row1,row2);
-
-        LinearLayout recipes=new LinearLayout(this);
-        recipes.setGravity(Gravity.CENTER_VERTICAL);
-        TextView recipeLabel=new TextView(this);
-        recipeLabel.setTypeface(UiType.body);
-        recipeLabel.setText("Recipes\nHold to save");
-        recipeLabel.setTextColor(SLATE_TXT);
-        recipeLabel.setTextSize(10.5f);
-        recipes.addView(recipeLabel,new LinearLayout.LayoutParams(155,-2));
-        for (int i=0;i<recipeButtons.length;i++) {
-            final int slot=i;
-            Button b=textAction("",Color.WHITE,12f);
-            b.setSingleLine(true);
-            b.setPadding(0,0,0,0);
-            b.setTextSize(10.5f);
-            b.setOnLongClickListener(new View.OnLongClickListener() {
-                @Override public boolean onLongClick(View v) {
-                    storeRecipe(slot);
-                    return true;
-                }
-            });
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { recallRecipe(slot); }
-            });
-            recipeButtons[i]=b;
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,62,1f);
-            lp.leftMargin=10;
-            recipes.addView(b,lp);
-        }
-        qMainPage.addView(recipes,new LinearLayout.LayoutParams(-1,64));
-
-        // PAGE 2: SYSTEM & HARDWARE
-        qSysPage = new LinearLayout(this);
-        qSysPage.setOrientation(LinearLayout.VERTICAL);
-        qSysPage.setVisibility(View.GONE);
-
-        LinearLayout hdr2 = new LinearLayout(this);
-        hdr2.setOrientation(LinearLayout.HORIZONTAL);
-        hdr2.setGravity(Gravity.CENTER_VERTICAL);
-        Button backBtn = textAction("‹ Back",Color.WHITE, 14f);
-        backBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                qSysPage.setVisibility(View.GONE);
-                qMainPage.setVisibility(View.VISIBLE);
-            }
-        });
-        hdr2.addView(backBtn, new LinearLayout.LayoutParams(120, 64));
-        TextView t2 = new TextView(this);
-        t2.setText("  Camera");
-        t2.setTextColor(0xfff6f2e9);
-        t2.setTextSize(22f);
-        t2.setTypeface(UiType.heading);
-        hdr2.addView(t2, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button done2 = textAction("Done",Color.WHITE, 14f);
-        done2.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleQMenu(false); }
-        });
-        hdr2.addView(done2, new LinearLayout.LayoutParams(112, 64));
-        qSysPage.addView(hdr2, marginLpFull(0, 0, 0, 8));
-
-        LinearLayout sRow1 = new LinearLayout(this);
-        sRow1.setOrientation(LinearLayout.HORIZONTAL);
-        tileRes = setting(sRow1,"Resolution","16 MP",new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleResolutionEngine(); }
-        });
-        qValRes = (TextView) tileRes.getChildAt(1);
-
-        tileDr = setting(sRow1,"Dynamic range","DR400",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                dr400 = !dr400;
-                savePrefs();
-                refreshAllUi();
-                applyFujiIspAsync();
-                showToast(dr400 ? "Dynamic range DR400" : "Dynamic range DR100");
-            }
-        });
-        qValDr = (TextView) tileDr.getChildAt(1);
-
-        tileSharp = setting(sRow1,"Sharpness","Organic",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                sharpMode = (sharpMode + 1) % SHARP_LABELS.length;
-                savePrefs();
-                refreshAllUi();
-                applyFujiIspAsync();
-                showToast("Sharpness: " + SHARP_LABELS[sharpMode]);
-            }
-        });
-        qValSharp = (TextView) tileSharp.getChildAt(1);
-
-        // The timer has its own button on the shutter rail.
-        tileSteady = setting(sRow1,"Steady shot","Auto",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                steadyMode = (steadyMode + 1) % STEADY_LABELS.length;
-                savePrefs();
-                refreshAllUi();
-                showToast("Steady trigger: " + STEADY_LABELS[steadyMode]);
-            }
-        });
-        qValSteady = (TextView) tileSteady.getChildAt(1);
-        attachTileReset(tileSteady, new Runnable() {
-            @Override public void run() { steadyMode = 0; savePrefs(); refreshAllUi(); showToast("Steady trigger: AUTO"); }
-        });
-
-        LinearLayout sRow2 = new LinearLayout(this);
-        sRow2.setOrientation(LinearLayout.HORIZONTAL);
-        tileDefCam = setting(sRow2,"Default camera","Active",new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleDefaultCameraRoot(); }
-        });
-        qValDefCam = (TextView) tileDefCam.getChildAt(1);
-
-        tileBoot = setting(sRow2,"Open on boot","On",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                bootLaunch = !bootLaunch;
-                savePrefs();
-                refreshAllUi();
-                showToast(bootLaunch ? "Open on boot: on" : "Open on boot: off");
-            }
-        });
-        qValBoot = (TextView) tileBoot.getChildAt(1);
-
-        if (MediaIndex.studio(this)) {
-            tileFrame=setting(sRow2,"Frame guide","Full",new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    frameIdx=(frameIdx+1)%FRAMES.length;
-                    changeProTools("Framing guide only · saves the full frame");
-                }
-            });
-            tileZebra=setting(sRow2,"Zebras","Off",new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    zebra=!zebra;
-                    changeProTools(zebra?"Orange for bright areas · blue for deep shadows":"Zebras off");
-                }
-            });
-        }
-        tileSlit = setting(sRow2,"Scan direction","Horizontal",new View.OnClickListener() {
-            @Override public void onClick(View v) { slitVertical = !slitVertical; savePrefs(); refreshAllUi(); }
-        });
-        qValSlit = (TextView) tileSlit.getChildAt(1);
-
-        tileSound = setting(sRow2,"Shutter sound","Off",new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                shutterSound = !shutterSound;
-                savePrefs();
-                refreshAllUi();
-                camExec.execute(new Runnable() {
-                    @Override public void run() { if (cam != null) cam.setShutterSoundEnable(shutterSound); }
-                });
-            }
-        });
-        qValSound = (TextView) tileSound.getChildAt(1);
-        if (MediaIndex.studio(this)) {
-            tileDefCam.setVisibility(View.GONE);
-            tileBoot.setVisibility(View.GONE);
-        }
-        addSettingsColumns(qSysPage,sRow1,sRow2);
-
-        // Pro display: choose which guides the Pro screen shows (Fujifilm-style custom display)
-        LinearLayout gRow = new LinearLayout(this);
-        gRow.setOrientation(LinearLayout.HORIZONTAL);
-        gRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView gLbl = new TextView(this);
-        gLbl.setText("Pro");
-        gLbl.setTextColor(SLATE_TXT);
-        gLbl.setTextSize(11f);
-        gLbl.setTypeface(UiType.bold);
-        gLbl.setSingleLine(true);
-        gRow.addView(gLbl, new LinearLayout.LayoutParams(80, -2));
-        for (int i = 0; i < GUIDE_BITS.length; i++) {
-            final int bit = GUIDE_BITS[i];
-            Button gb = textAction(GUIDE_NAMES[i], Color.WHITE, 12f);
-            gb.setSingleLine(true);
-            gb.setPadding(0, 4, 0, 4);
-            gb.setTextSize(11f);
-            gb.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { toggleGuide(bit); }
-            });
-            guideBtns[i] = gb;
-            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, -1, 1f);
-            if (i < GUIDE_BITS.length - 1) glp.rightMargin = 8;
-            gRow.addView(gb, glp);
-        }
-        qSysPage.addView(gRow, new LinearLayout.LayoutParams(-1, 68));
-        View gGap = new View(this);
-        qSysPage.addView(gGap, new LinearLayout.LayoutParams(1, 12));
-
-        // Compact bottom utility row (Wi-Fi ADB + Hack Lab + Superfine+ badge)
-        LinearLayout sRow3 = new LinearLayout(this);
-        sRow3.setOrientation(LinearLayout.HORIZONTAL);
-        sRow3.setGravity(Gravity.CENTER_VERTICAL);
-        Button adbBtn = textAction("Wi-Fi ADB",CYAN, 13f);
-        adbBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { enableWifiAdb(); }
-        });
-        sRow3.addView(adbBtn, marginLp(0, 0, 10, 0));
-
-        Button labBtn = textAction("Lab",Color.WHITE, 13f);
-        labBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                toggleQMenu(false);
-                startActivity(new Intent(MainActivity.this, LabActivity.class).putExtra("test","verify"));
-            }
-        });
-        sRow3.addView(labBtn, marginLp(0, 0, 10, 0));
-
-        sysEcoBtn = textAction("Eco idle on",MINT, 13f);
-        sysEcoBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                ecoIdleEnabled = !ecoIdleEnabled;
-                savePrefs();
-                refreshAllUi();
-                showToast(ecoIdleEnabled ? "Eco-idle on · dims at 25 s, standby at 90 s" : "Eco-idle off");
-            }
-        });
-        sRow3.addView(sysEcoBtn, marginLp(0, 0, 10, 0));
-
-        qSysPage.addView(sRow3, new LinearLayout.LayoutParams(-1, 72));
-
-        qCardWrap.addView(qMainPage, new FrameLayout.LayoutParams(720, -2, Gravity.CENTER_VERTICAL));
-        qCardWrap.addView(qSysPage, new FrameLayout.LayoutParams(720, -2, Gravity.CENTER_VERTICAL));
-
+        for (View v:new View[]{settings,modes,helpPage})
+            qCardWrap.addView(v,new FrameLayout.LayoutParams(SettingsPanel.WIDTH,-2,Gravity.CENTER_VERTICAL));
+        SettingsPanel.swap(qCardWrap,settings);
         FrameLayout.LayoutParams wrapLp = new FrameLayout.LayoutParams(788,-1,Gravity.RIGHT);
         scrim.addView(qCardWrap, wrapLp);
         return scrim;
     }
 
-    private void addSettingsColumns(LinearLayout page,LinearLayout left,LinearLayout right) {
-        LinearLayout columns=new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        right.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
-        lp.rightMargin=44;
-        columns.addView(left,lp);
-        columns.addView(right,new LinearLayout.LayoutParams(0,-2,1));
-        page.addView(columns,marginLpFull(0,0,0,20));
+    private static final String[] OFF_ON={"Off","On"};
+
+    /** Only choices that belong to the chosen mode are shown. The readouts beside the picture have the rest. */
+    private SettingsPanel buildSettings(View.OnClickListener done) {
+        final boolean studio=MediaIndex.studio(this);
+        SettingsPanel p=new SettingsPanel(this,done);
+        p.page("Shooting",
+            new SettingsPanel.Choice("Shutter button","Quick","Best","Burst") {
+                @Override boolean shown() { return stillControls(); }
+                @Override int now() { return driveMode; }
+                @Override void choose(int i) { selectDrive(i); }
+                @Override String hint() {
+                    if (driveMode!=DrivePolicy.QUALITY && !fastReady) return "Needs root. Tap the other one, then this again";
+                    if (currentMode==MODE_PANO) return driveMode==DrivePolicy.QUALITY ? "Least noise, about 2 s for each photo" : "Each photo is taken quickly";
+                    return driveMode==DrivePolicy.QUICK ? "One photo, ready again right away" : driveMode==DrivePolicy.QUALITY ? "One photo with the least noise, about 2 s" : "Hold it down for up to 10 photos";
+                }
+            },
+            new SettingsPanel.Choice("Focus",AF_NAMES) {
+                @Override int now() { return afModeIdx; }
+                @Override void choose(int i) { selectAfMode(i); }
+                @Override String hint() { return AF_HINTS[afModeIdx]; }
+            },
+            new SettingsPanel.Choice("Flash",XENON_LABELS) {
+                @Override boolean shown() { return flashAllowed(); }
+                @Override int now() { return xenonMode; }
+                @Override void choose(int i) { setXenonMode(i); }
+                @Override String hint() { return XENON_HINTS[xenonMode]; }
+            },
+            new SettingsPanel.Choice("Wait for steady hands",STEADY_LABELS) {
+                @Override boolean shown() { return stillControls(); }
+                @Override int now() { return steadyMode; }
+                @Override void choose(int i) { steadyMode=i; settingChanged(); }
+                @Override String hint() { return steadyMode==0 ? "Up to 0.4 s, only when zoomed in" : steadyMode==1 ? "Fires in a calm moment, up to 0.4 s later" : "Fires at once"; }
+            },
+            new SettingsPanel.Choice("Focus before you press",OFF_ON) {
+                @Override boolean shown() { return studio && photoView(); }
+                @Override int usual() { return 1; }
+                @Override int now() { return focusAhead ? 1 : 0; }
+                @Override void choose(int i) { focusAhead=i==1; settingChanged(); }
+                @Override String hint() { return afModeIdx!=1 ? "Works when Focus is set to Once" : focusAhead ? "As soon as you hold still. Quicker photos" : "Only when you press"; }
+            },
+            new SettingsPanel.Choice("Tap to shoot",OFF_ON) {
+                @Override boolean shown() { return touchShoots(); }
+                @Override int now() { return touchShutter ? 1 : 0; }
+                @Override void choose(int i) { touchShutter=i==1; updateTouchKey(); settingChanged(); }
+                @Override String hint() { return touchShutter ? "A tap focuses there and takes a photo" : "A tap only focuses"; }
+            },
+            new SettingsPanel.Choice("Scan",new String[]{"Sideways","Downward"}) {
+                @Override boolean shown() { return currentMode==MODE_SLIT; }
+                @Override int now() { return slitVertical ? 1 : 0; }
+                @Override void choose(int i) { slitVertical=i==1; settingChanged(); }
+                @Override String hint() { return "Which way the line moves"; }
+            });
+        p.page("Exposure",
+            new SettingsPanel.Choice("Who decides",PROGRAMS) {
+                @Override boolean shown() { return stillControls(); }
+                @Override int now() { return program(); }
+                @Override void choose(int i) { selectProgram(i); }
+                @Override String hint() { return PROGRAM_HINTS[program()]; }
+            },
+            new SettingsPanel.Choice("Slowest shutter",MIN_TV_LABELS) {
+                @Override boolean shown() { return stillControls(); }
+                @Override int usual() { return 1; }
+                @Override int now() { return minTvIdx; }
+                @Override void choose(int i) { minTvIdx=i; settingChanged(); }
+                @Override String hint() { return minTvIdx==0 ? "The camera's own choice" : minTvIdx==1 ? "Faster as you zoom in" : "In Auto. Raises the ISO first"; }
+            },
+            new SettingsPanel.Choice("Highest ISO","400","800","1600","3200","5000","10K") {
+                @Override boolean shown() { return stillControls(); }
+                @Override int usual() { return 4; }
+                @Override int now() { for (int i=0;i<MAX_ISO_ORDER.length;i++) if (MAX_ISO_ORDER[i]==maxAutoIsoIdx) return i; return 4; }
+                @Override void choose(int i) { maxAutoIsoIdx=MAX_ISO_ORDER[i]; settingChanged(); }
+                @Override String hint() { int iso=MAX_ISO_VALS[maxAutoIsoIdx]; return iso<1600 ? "In Auto. Clean, but needs light" : iso<=5000 ? "In Auto. Higher is brighter but grainier" : "Brightened afterwards. Very grainy"; }
+            },
+            new SettingsPanel.Choice("Lamp flicker",MAINS_LABELS) {
+                @Override boolean shown() { return studio; }
+                @Override int now() { return mainsIdx; }
+                @Override void choose(int i) {
+                    mainsIdx=i;
+                    settingChanged();
+                    camExec.execute(new Runnable() {
+                        @Override public void run() {
+                            if (cam==null || busy.get()) return;
+                            applyMains(cam);
+                            invalidateMeter();
+                        }
+                    });
+                }
+                @Override String hint() { return mainsIdx==0 ? "Avoids stripes under lamps. Now "+mains()+" Hz" : mainsIdx==1 ? "Europe and most of Asia" : "North America, Korea, Taiwan"; }
+            });
+        p.page("Picture",
+            new SettingsPanel.Link("Film") {
+                @Override String hint() { return "Color and contrast of a classic film"; }
+                @Override String value() { return FilmLooks.DISPLAY_NAMES[currentLook]; }
+                @Override boolean changed() { return currentLook!=0; }
+                @Override void open() { toggleQMenu(false); openTray(TRAY_FILM); }
+            },
+            new SettingsPanel.Link("White balance") {
+                @Override String hint() { return "Warmer or cooler colors"; }
+                @Override String value() { return WB_NAMES[wbIdx]+(changedShift() ? "  "+WbShiftGridView.formatShift(wbShiftAB,wbShiftGM) : ""); }
+                private boolean changedShift() { return wbShiftAB!=0 || wbShiftGM!=0; }
+                @Override boolean changed() { return wbIdx!=0 || changedShift(); }
+                @Override void open() { toggleQMenu(false); openTray(TRAY_WB); }
+            },
+            new SettingsPanel.Choice("Protect highlights",OFF_ON) {
+                @Override int usual() { return 1; }
+                @Override int now() { return dr400 ? 1 : 0; }
+                @Override void choose(int i) { dr400=i==1; settingChanged(); applyFujiIspAsync(); }
+                @Override String hint() { return dr400 ? "Keeps bright skies from turning white" : "More contrast"; }
+            },
+            new SettingsPanel.Choice("Sharpness",new String[]{"Natural","Standard","Crisp"}) {
+                @Override int now() { return sharpMode; }
+                @Override void choose(int i) { sharpMode=i; settingChanged(); applyFujiIspAsync(); }
+                @Override String hint() { return sharpMode==0 ? "Like film, no hard edges" : sharpMode==1 ? "A little stronger edges" : "Strong edges"; }
+            },
+            new SettingsPanel.Choice("Photo size","16 MP","4 MP") {
+                @Override boolean shown() { return currentMode==MODE_PHOTO; }
+                @Override int now() { return hiRes16Mp ? 0 : 1; }
+                @Override void choose(int i) { toggleResolutionEngine(); }
+                @Override String hint() { return hiRes16Mp ? "Full detail" : "Small files, automatic exposure only"; }
+            },
+            new SettingsPanel.Row("My looks") {
+                @Override String hint() { return "Tap to use. Hold to save film, color and grain"; }
+                @Override View control(android.content.Context c) { return recipeKeys(); }
+                @Override void refresh() { updateRecipeButtons(); }
+            });
+        p.page("Screen",
+            new SettingsPanel.Choice("View","Standard","Pro","Clean") {
+                @Override int now() { return hudView.getInfoLevel(); }
+                @Override void choose(int i) {
+                    if (i==HudOverlayView.INFO_PURE) beforeClean=hudView.getInfoLevel();
+                    hudView.setInfoLevel(i);
+                    applyInfoScreenLayout();
+                    syncPreviewFeed();
+                    settingChanged();
+                }
+                @Override String hint() { return "Also the key at the bottom right"; }
+            },
+            new SettingsPanel.Toggles("Pro view shows",GUIDE_NAMES) {
+                @Override String hint() { return "Any of these"; }
+                @Override boolean on(int i) { return (proGuides&GUIDE_BITS[i])!=0; }
+                @Override void flip(int i) { toggleGuide(GUIDE_BITS[i]); }
+            },
+            new SettingsPanel.Choice("Frame lines",FRAMES) {
+                @Override boolean shown() { return studio; }
+                @Override int now() { return frameIdx; }
+                @Override void choose(int i) { frameIdx=i; changeProTools(); }
+                @Override String hint() { return "In Pro view. The whole photo is saved"; }
+            },
+            new SettingsPanel.Choice("Mark bright and dark",OFF_ON) {
+                @Override boolean shown() { return studio; }
+                @Override int now() { return zebra ? 1 : 0; }
+                @Override void choose(int i) { zebra=i==1; changeProTools(); }
+                @Override String hint() { return "In Pro view. Orange too bright, blue too dark"; }
+            });
+        p.page("Camera",
+            new SettingsPanel.Choice("Shutter sound",OFF_ON) {
+                @Override int now() { return shutterSound ? 1 : 0; }
+                @Override void choose(int i) {
+                    shutterSound=i==1;
+                    settingChanged();
+                    camExec.execute(new Runnable() { @Override public void run() { if (cam!=null) cam.setShutterSoundEnable(shutterSound); } });
+                }
+                @Override String hint() { return shutterSound ? "Clicks with every photo" : "Silent"; }
+            },
+            new SettingsPanel.Choice("Save battery",OFF_ON) {
+                @Override int usual() { return 1; }
+                @Override int now() { return ecoIdleEnabled ? 1 : 0; }
+                @Override void choose(int i) { ecoIdleEnabled=i==1; settingChanged(); }
+                @Override String hint() { return ecoIdleEnabled ? "Dims after 25 s, sleeps after 90 s" : "The screen stays on"; }
+            },
+            new SettingsPanel.Link("Default camera") {
+                @Override boolean shown() { return !studio; }
+                @Override String hint() { return "The camera button opens E-Cam"; }
+                @Override String value() { return stockCamDisabled ? "On" : "Off"; }
+                @Override void open() { toggleDefaultCameraRoot(); }
+            },
+            new SettingsPanel.Choice("Open when turned on",OFF_ON) {
+                @Override boolean shown() { return !studio; }
+                @Override int usual() { return 1; }
+                @Override int now() { return bootLaunch ? 1 : 0; }
+                @Override void choose(int i) { bootLaunch=i==1; settingChanged(); }
+                @Override String hint() { return "Starts E-Cam with the camera"; }
+            },
+            new SettingsPanel.Link("Touch shortcuts") {
+                @Override String hint() { return "What taps, swipes and holds do"; }
+                @Override String value() { return "Show"; }
+                @Override void open() { SettingsPanel.swap(qCardWrap,helpPage); }
+            },
+            new SettingsPanel.Toggles("For developers","Wi-Fi ADB","Lab test") {
+                @Override String hint() { return "Not needed for photos"; }
+                @Override boolean on(int i) { return false; }
+                @Override void flip(int i) {
+                    if (i==0) { enableWifiAdb(); return; }
+                    toggleQMenu(false);
+                    startActivity(new Intent(MainActivity.this,LabActivity.class).putExtra("test","verify"));
+                }
+            });
+        return p;
     }
 
-    private LinearLayout setting(LinearLayout column,String title,String value,View.OnClickListener click) {
-        LinearLayout line=new LinearLayout(this) {
-            final Paint rule=new Paint();
-            @Override protected void dispatchDraw(Canvas c) {
-                super.dispatchDraw(c);
-                rule.setColor(0x30ffffff);
-                c.drawLine(0,getHeight()-1,getWidth(),getHeight()-1,rule);
-            }
-        };
-        line.setGravity(Gravity.CENTER_VERTICAL);
-        attachPressFeel(line);
-        line.setOnClickListener(click);
-        TextView label=new TextView(this);
-        label.setTypeface(UiType.body);
-        label.setText(title);
-        label.setTextColor(0xffb7b5ae);
-        label.setTextSize(11.5f);
-        label.setSingleLine(true);
-        line.addView(label);
-        TextView val=new TextView(this);
-        val.setTypeface(UiType.body);
-        val.setText(value);
-        val.setTextSize(13f);
-        val.setGravity(Gravity.RIGHT);
-        val.setTextColor(Color.WHITE);
-        val.setSingleLine(true);
-        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        val.setPadding(8,0,0,0);
-        line.addView(val,new LinearLayout.LayoutParams(0,-2,1));
-        column.addView(line,new LinearLayout.LayoutParams(-1,94));
-        return line;
+    private void settingChanged() {
+        savePrefs();
+        refreshAllUi();
+    }
+
+    private boolean flashAllowed() { return currentMode==MODE_PHOTO && hiRes16Mp; }
+
+    private View recipeKeys() {
+        LinearLayout box=new LinearLayout(this);
+        for (int i=0;i<recipeButtons.length;i++) {
+            final int slot=i;
+            Button b=textAction("",Color.WHITE,11f);
+            b.setSingleLine(true);
+            b.setPadding(4,0,4,0);
+            GradientDrawable d=new GradientDrawable();
+            d.setColor(0x14ffffff);
+            d.setCornerRadius(8);
+            b.setBackgroundDrawable(d);
+            b.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) { storeRecipe(slot); return true; }
+            });
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { recallRecipe(slot); }
+            });
+            recipeButtons[i]=b;
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,58,1);
+            if (i>0) lp.leftMargin=6;
+            box.addView(b,lp);
+        }
+        return box;
     }
 
     // --- Animated Slide-Up Filmstrip & Precision Dial Trays ---
@@ -1818,8 +1817,10 @@ public class MainActivity extends Activity {
         else closeTray();
     }
 
-    private void openTray(int which) {
-        if ((which==TRAY_FLASH || which==TRAY_TV || which==TRAY_EXPOSURE) && !stillControls()) return;
+    private void openTray(int which) { openTray(which,false); }
+
+    private void openTray(int which,boolean showPins) {
+        if ((which==TRAY_FLASH && !flashAllowed() || which==TRAY_TV || which==TRAY_EXPOSURE) && !stillControls()) return;
         lastVfTapMs=0;
         boolean wasHidden = (activeTray == TRAY_NONE);
         final int restoreX = which==TRAY_FILM ? filmReturnX :
@@ -1831,6 +1832,7 @@ public class MainActivity extends Activity {
         activeTray = which;
         trayItems.removeAllViews();
         bottomDock.setVisibility(View.GONE);
+        updateTouchKey();
         proEvMeterWrap.setVisibility(View.GONE);
 
         int activeIdx = 0;
@@ -1841,16 +1843,31 @@ public class MainActivity extends Activity {
         if (which == TRAY_FILM) {
             trayTitle.setText("Film");
             configureFilmTools();
-            int[] order=FinderControls.FILM_ORDER;
+            int[] order=FinderControls.filmOrder(this);
+            int pinned=getSharedPreferences(PREFS,MODE_PRIVATE).getInt(FinderControls.PINS,0);
             filmFrames=new FinderControls.FilmFrame[order.length];
             final int cardW=fitTray(160);
             for (int pos=0;pos<order.length;pos++) {
                 final int idx=order[pos];
-                if (idx==currentLook) activeIdx=pos;
+                if (idx==currentLook && !(showPins && pinned!=0)) activeIdx=pos;
                 FinderControls.FilmFrame card=new FinderControls.FilmFrame(this,idx,
                         idx==currentLook);
                 filmFrames[idx]=card;
+                card.setPinned((pinned & (1<<idx))!=0);
                 attachPressFeel(card);
+                card.setOnLongClickListener(new View.OnLongClickListener() {
+                    @Override public boolean onLongClick(View v) {
+                        if (filmFrames==null || filmFrames[idx]!=v) return true;
+                        SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+                        int pins=prefs.getInt(FinderControls.PINS,0) ^ (1<<idx);
+                        boolean pin=(pins & (1<<idx))!=0;
+                        prefs.edit().putInt(FinderControls.PINS,pins).apply();
+                        // Move on next open so that a held thumbnail never slides away.
+                        filmFrames[idx].setPinned(pin);
+                        showToast((pin?"Pinned ":"Unpinned ")+FilmLooks.DISPLAY_NAMES[idx]);
+                        return true;
+                    }
+                });
                 card.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         if (busy.get() || filmFrames==null) return;
@@ -1871,22 +1888,22 @@ public class MainActivity extends Activity {
             activeIdx=afModeIdx;
             for (int i=0;i<AF_LABELS.length;i++) {
                 final int idx=i;
-                addDialStopCard(AF_NAMES[i],i==afModeIdx,226,new View.OnClickListener() {
+                addChoiceCard(AF_NAMES[i],AF_HINTS[i],i==afModeIdx,new View.OnClickListener() {
                     @Override public void onClick(View v) { selectAfMode(idx); closeTray(); }
                 });
             }
         } else if (which == TRAY_EXPOSURE) {
-            trayTitle.setText("Exposure");
-            String[] labels={"Auto","Shutter","ISO lock","Manual"};
+            trayTitle.setText("Who decides the exposure");
+            activeIdx=program();
             for(int i=0;i<4;i++){
                 final int index=i;
-                addDialStopCard(labels[i],program()==i,228,new View.OnClickListener(){
+                addChoiceCard(PROGRAMS[i],PROGRAM_HINTS[i],program()==i,new View.OnClickListener(){
                     public void onClick(View v){ selectProgram(index); }
                 });
             }
         } else if (which == TRAY_TV) {
-            configureAutoIsoFloorHeaderButtons(TRAY_TV);
-            trayTitle.setText("Shutter");
+            showLimitsKey();
+            trayTitle.setText("Shutter speed");
             activeIdx = tvIdx;
             for (int i = 0; i < TV_LABELS.length; i++) {
                 final int idx = i;
@@ -1895,7 +1912,7 @@ public class MainActivity extends Activity {
                 });
             }
         } else if (which == TRAY_ISO) {
-            configureAutoIsoFloorHeaderButtons(TRAY_ISO);
+            showLimitsKey();
             trayTitle.setText("ISO");
             activeIdx = isoIdx;
             for (int i = 0; i < (stillControls()?ISO_VALS.length:8); i++) {
@@ -1905,7 +1922,7 @@ public class MainActivity extends Activity {
                 });
             }
         } else if (which == TRAY_EV) {
-            trayTitle.setText("Exposure compensation");
+            trayTitle.setText("Brighter or darker");
             activeIdx = currentEv + 6;
             for (int e = -6; e <= 6; e++) {
                 final int val = e;
@@ -1971,36 +1988,12 @@ public class MainActivity extends Activity {
             activeIdx = xenonMode;
             for (int i = 0; i < XENON_LABELS.length; i++) {
                 final int idx = i;
-                boolean sel = (i == xenonMode);
-                LinearLayout card = new LinearLayout(this);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setGravity(Gravity.CENTER);
-
-                TextView name = new TextView(this);
-                name.setText(XENON_LABELS[i]);
-                name.setTextColor(sel ? AMBER : Color.WHITE);
-                name.setTextSize(15.5f);
-                name.setTypeface(UiType.bold);
-                name.setSingleLine(true);
-                card.addView(name);
-                TextView sub = new TextView(this);
-                sub.setTypeface(UiType.body);
-                sub.setText(XENON_SUBS[i]);
-                sub.setTextColor(SLATE_TXT);
-                sub.setTextSize(11.5f);
-                sub.setSingleLine(true);
-                sub.setPadding(0, 4, 0, 0);
-                card.addView(sub);
-                attachPressFeel(card);
-                card.setOnClickListener(new View.OnClickListener() {
+                addChoiceCard(XENON_LABELS[i],XENON_HINTS[i],i==xenonMode,new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         setXenonMode(idx);
                         openTray(TRAY_FLASH);
                     }
                 });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(224, 92);
-                lp.rightMargin = 12;
-                trayItems.addView(card, lp);
             }
         }
 
@@ -2040,6 +2033,36 @@ public class MainActivity extends Activity {
         trayScroll.setPitch(pitch);
         return pitch-TRAY_GAP;
     }
+
+    /** A choice with a line that says what it does. The cards share the width of the tray. */
+    private void addChoiceCard(String name,String hint,boolean chosen,View.OnClickListener click) {
+        LinearLayout card=new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(12,0,12,0);
+        GradientDrawable d=new GradientDrawable();
+        d.setCornerRadius(9);
+        d.setColor(chosen ? 0x2effb763 : 0x10ffffff);
+        card.setBackgroundDrawable(d);
+        for (int i=0;i<2;i++) {
+            TextView t=new TextView(this);
+            t.setText(i==0 ? name : hint);
+            t.setTypeface(i==0 ? UiType.bold : UiType.body);
+            t.setTextSize(i==0 ? 14.5f : 10f);
+            t.setTextColor(i==0 ? chosen ? AMBER : Color.WHITE : SLATE_TXT);
+            t.setGravity(Gravity.CENTER);
+            t.setMaxLines(2);
+            t.setIncludeFontPadding(false);
+            if (i>0) t.setPadding(0,7,0,0);
+            card.addView(t);
+        }
+        attachPressFeel(card);
+        card.setOnClickListener(click);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(choiceWidth(),112);
+        lp.rightMargin=TRAY_GAP;
+        trayItems.addView(card,lp);
+    }
+    private int choiceWidth() { return fitTray(activeTray==TRAY_FLASH ? 300 : 222); }
 
     /** Precision dial-stop card with etched mechanical tick marks along its bottom rim! */
     private void addDialStopCard(String text, boolean active, int widthPx, View.OnClickListener click) {
@@ -2136,7 +2159,7 @@ public class MainActivity extends Activity {
                     if (Math.hypot(dx, dy) > 18f) uiHandler.removeCallbacks(holdTask);
                     // The side readout is close to the left bezel. Slide up/down
                     // there for the full range, left/right on the wide layout.
-                    float travel = currentMode==MODE_PHOTO ? -dy : dx;
+                    float travel = photoView() ? -dy : dx;
                     if (scrubEv && !dockHeld && Math.abs(travel) > 28f) {
                         dockSwiped = true;
                         int nextEv = Math.max(-6, Math.min(6, dockSwipeStartEv + Math.round(travel / 32f)));
@@ -2158,13 +2181,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Q tiles: hold to return the setting to its default. */
-    private void attachTileReset(View tile, final Runnable reset) {
-        tile.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override public boolean onLongClick(View v) { reset.run(); return true; }
-        });
-    }
-
     private void resetWhiteBalance() {
         wbShiftAB = 0;
         wbShiftGM = 0;
@@ -2182,7 +2198,7 @@ public class MainActivity extends Activity {
         showToast(ts == 0 ? "Self-timer off" : ("Self-timer " + ts + " s"));
     }
 
-    private void changeProTools(String hint) {
+    private void changeProTools() {
         if (hudView.getInfoLevel()!=HudOverlayView.INFO_PRO) {
             hudView.setInfoLevel(HudOverlayView.INFO_PRO);
             syncPreviewFeed();
@@ -2190,7 +2206,6 @@ public class MainActivity extends Activity {
         savePrefs();
         applyInfoScreenLayout();
         refreshAllUi();
-        showToast(hint);
     }
 
     private void toggleGuide(int bit) {
@@ -2204,13 +2219,13 @@ public class MainActivity extends Activity {
         if (on && bit == HudOverlayView.GUIDE_LEVEL && levelSensor != null && !levelSensor.available()) {
             showToast("No motion sensor for the level");
         } else if (on && hudView.getInfoLevel() != HudOverlayView.INFO_PRO) {
-            showToast("Shown on the Pro display · press INFO");
+            sayChange("Shown in Pro view");
         }
     }
 
     /** Preview frames are copied only while the histogram needs them (16 MP photo). */
     private void syncPreviewFeed() {
-        if (currentMode != MODE_PHOTO || cam == null || busy.get()) return;
+        if (!photoView() || cam == null || busy.get()) return;
         final boolean needPrevCb = hudView.showsGuide(HudOverlayView.GUIDE_HIST);
         camExec.execute(new Runnable() {
             @Override public void run() {
@@ -2227,9 +2242,10 @@ public class MainActivity extends Activity {
     private void syncLevelSensor() {
         if (levelSensor == null || hudView == null) return;
         boolean want = resumed && !ecoSleeping && (reviewLayer == null || reopening != null)
-                && hudView.showsGuide(HudOverlayView.GUIDE_LEVEL);
+                && (currentMode==MODE_PANO || hudView.showsGuide(HudOverlayView.GUIDE_LEVEL));
         if (want) levelSensor.start(getWindowManager().getDefaultDisplay().getRotation());
         else levelSensor.stop();
+        syncTurnSensor();
     }
 
     private void attachPressFeel(View v) { v.setOnTouchListener(pressFeel()); }
@@ -2301,24 +2317,28 @@ public class MainActivity extends Activity {
 
 
     private void toggleQMenu(boolean show) {
+        if (show) { openPanel(settings); return; }
         qOverlay.animate().cancel();
         qCardWrap.animate().cancel();
-        if (show && activeTray!=TRAY_NONE) closeTray();
-        if (show) {
-            qMainPage.setVisibility(View.VISIBLE);
-            qSysPage.setVisibility(View.GONE);
-            refreshAllUi();
-            qOverlay.setVisibility(View.VISIBLE);
-            qOverlay.setAlpha(0f);
-            qCardWrap.setTranslationX(60f);
-            qOverlay.animate().alpha(1f).setDuration(130).start();
-            qCardWrap.animate().translationX(0f).setDuration(170)
-                    .setInterpolator(new DecelerateInterpolator()).start();
-        } else {
-            qOverlay.animate().alpha(0f).setDuration(120).withEndAction(new Runnable() {
-                @Override public void run() { qOverlay.setVisibility(View.GONE); }
-            }).start();
-        }
+        qOverlay.animate().alpha(0f).setDuration(120).withEndAction(new Runnable() {
+            @Override public void run() { qOverlay.setVisibility(View.GONE); }
+        }).start();
+    }
+
+    private void openPanel(View panel) {
+        if (panorama!=null || videoRecorder.isRecording() || slitActive) return;
+        qOverlay.animate().cancel();
+        qCardWrap.animate().cancel();
+        if (activeTray!=TRAY_NONE) closeTray();
+        SettingsPanel.swap(qCardWrap,panel);
+        modes.choose(currentMode);
+        qOverlay.setVisibility(View.VISIBLE);
+        settings.show(0);
+        qOverlay.setAlpha(0f);
+        qCardWrap.setTranslationX(60f);
+        qOverlay.animate().alpha(1f).setDuration(130).start();
+        qCardWrap.animate().translationX(0f).setDuration(170)
+                .setInterpolator(new DecelerateInterpolator()).start();
     }
 
     // --- Canon-Style 3-Screen INFO Toggle (CLEAN / PRO HUD / PURE ZERO-HUD) ---
@@ -2326,6 +2346,7 @@ public class MainActivity extends Activity {
     private void cycleInfoScreen() {
         closeTray();
         int next = (hudView.getInfoLevel() + 1) % 3;
+        if (next==HudOverlayView.INFO_PURE) beforeClean=hudView.getInfoLevel();
         hudView.setInfoLevel(next);
         savePrefs();
         applyInfoScreenLayout();
@@ -2335,7 +2356,22 @@ public class MainActivity extends Activity {
         syncPreviewFeed();
     }
 
-    private boolean stillControls(){return currentMode==MODE_PHOTO && hiRes16Mp;}
+    private void toggleCleanView() {
+        int level=hudView.getInfoLevel();
+        if (level==HudOverlayView.INFO_PURE) hudView.setInfoLevel(beforeClean);
+        else {
+            beforeClean=level;
+            hudView.setInfoLevel(HudOverlayView.INFO_PURE);
+        }
+        savePrefs();
+        applyInfoScreenLayout();
+        syncPreviewFeed();
+    }
+
+    /** Modes with the 4:3 viewfinder of a photo. */
+    private boolean photoView() { return currentMode==MODE_PHOTO || currentMode==MODE_PANO; }
+    /** Modes that take 16 MP photos, with every exposure control. */
+    private boolean stillControls(){return currentMode==MODE_PHOTO && hiRes16Mp || currentMode==MODE_PANO;}
     private int program(){return (tvIdx>0?1:0)+(isoIdx>0?2:0);}
     private boolean isManual(){return stillControls() && program()==3;}
 
@@ -2360,43 +2396,24 @@ public class MainActivity extends Activity {
         if(mode==0 && xenonMode!=0)setXenonMode(0);
         closeTray();
         exposureChanged();
-        showToast(new String[]{"AUTO  ·  Both controls follow the scene","Tv  ·  Choose shutter, ISO follows","ISO  ·  Choose ISO, shutter follows","M  ·  Shutter and ISO locked"}[mode]);
+        sayChange(PROGRAMS[mode]+" · "+PROGRAM_HINTS[mode]);
     }
 
-    private void configureAutoIsoFloorHeaderButtons(final int reopenTray) {
-        if(!stillControls())return;
+    /** Shutter and ISO share limits for Auto. They are explained in the settings. */
+    private void showLimitsKey() {
+        if(!stillControls() || program()==3)return;
         trayActionBtn.setVisibility(View.VISIBLE);
-        trayActionBtn.setText("Mode  " + PROGRAMS[program()]);
-        trayActionBtn.setTextColor(program()!=0?AMBER:Color.WHITE);
+        trayActionBtn.setText("Limits for Auto  ›");
+        trayActionBtn.setTextColor(minTvIdx!=1 || maxAutoIsoIdx!=1?AMBER:Color.WHITE);
         trayActionBtn.setOnClickListener(new View.OnClickListener(){
-            public void onClick(View v){openTray(TRAY_EXPOSURE);}
-        });
-        if(xenonMode!=0 || isoIdx!=0)return;
-        trayBtn1.setVisibility(tvIdx==0?View.VISIBLE:View.GONE);
-        trayBtn1.setText("Min  " + MIN_TV_LABELS[minTvIdx]);
-        trayBtn1.setTextColor(minTvIdx!=1?AMBER:Color.WHITE);
-        trayBtn1.setOnClickListener(new View.OnClickListener(){
-            public void onClick(View v){
-                minTvIdx=(minTvIdx+1)%MIN_TV_LABELS.length;
-                savePrefs();refreshAllUi();openTray(reopenTray);
-                showToast(minTvIdx==0?"Camera metering":"Shutter may slow at the ISO limit");
-            }
-        });
-        trayBtn2.setVisibility(View.VISIBLE);
-        trayBtn2.setText("Max ISO  " + MAX_ISO_LABELS[maxAutoIsoIdx]);
-        trayBtn2.setTextColor(maxAutoIsoIdx!=1?AMBER:Color.WHITE);
-        trayBtn2.setOnClickListener(new View.OnClickListener(){
-            public void onClick(View v){
-                maxAutoIsoIdx=(maxAutoIsoIdx+1)%MAX_ISO_LABELS.length;
-                savePrefs();refreshAllUi();openTray(reopenTray);
-            }
+            public void onClick(View v){ closeTray(); openPanel(settings); settings.show(PAGE_EXPOSURE); }
         });
     }
 
     private void layoutReadouts() {
         // At 4:3 the sensor fits the full screen height. Use its two black
         // margins, and keep the actual frame centered across display changes.
-        boolean side = currentMode==MODE_PHOTO;
+        boolean side = photoView();
         FrameLayout.LayoutParams dock=new FrameLayout.LayoutParams(side?RIGHT_RAIL_W:-1,side?-1:78);
         dock.gravity=side?Gravity.LEFT:Gravity.BOTTOM;
         if (!side) dock.rightMargin=RIGHT_RAIL_W;
@@ -2414,6 +2431,22 @@ public class MainActivity extends Activity {
         scale.rightMargin=side?0:RIGHT_RAIL_W/2;
         scale.bottomMargin=side?14:94;
         proEvMeterWrap.setLayoutParams(scale);
+    }
+
+    /** The still modes that have one picture to take. */
+    private boolean touchShoots() { return currentMode==MODE_PHOTO || currentMode==MODE_RAPID || currentMode==MODE_DOUBLE; }
+
+    private void updateTouchKey() {
+        // While it is on it stays visible even in the Clean view, so a stray tap is no surprise.
+        boolean show=touchShoots() && activeTray==TRAY_NONE && (touchShutter || hudView.getInfoLevel()!=HudOverlayView.INFO_PURE);
+        touchKey.setVisibility(show ? View.VISIBLE : View.GONE);
+        touchKey.setPage(touchShutter ? 1 : 0);
+        touchKey.setContentDescription(touchShutter ? "Touch shutter on" : "Touch shutter off");
+        boolean side=photoView();
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)touchKey.getLayoutParams();
+        lp.leftMargin=side ? RIGHT_RAIL_W+10 : 10;
+        lp.bottomMargin=side ? 10 : 84;
+        touchKey.setLayoutParams(lp);
     }
 
     private void updateRailVisibility() {
@@ -2435,16 +2468,18 @@ public class MainActivity extends Activity {
         glView.setRightInset(0);
         syncHudViewport();
 
-        topBarRow.setVisibility(pure || videoRecorder.isRecording() ? View.GONE : View.VISIBLE);
+        topBarRow.setVisibility(pure || videoRecorder.isRecording() || panorama!=null ? View.GONE : View.VISIBLE);
         proStatusPill.setVisibility(pro ? View.VISIBLE : View.GONE);
-        bottomDock.setVisibility((pure || trayOpen) ? View.GONE : View.VISIBLE);
+        bottomDock.setVisibility((pure || trayOpen || panorama!=null) ? View.GONE : View.VISIBLE);
+        updateTouchKey();
         proEvMeterWrap.setVisibility((hudView.showsGuide(HudOverlayView.GUIDE_EV) && !trayOpen) ? View.VISIBLE : View.GONE);
         updateBatteryUi();
         syncLevelSensor();
 
-        rightRail.setBackgroundColor(currentMode==MODE_PHOTO ? Color.BLACK : 0x79000000);
+        rightRail.setBackgroundColor(photoView() ? Color.BLACK : 0x79000000);
         qBtn.setVisibility(pure ? View.INVISIBLE : View.VISIBLE);
         thumbView.setVisibility(pure ? View.INVISIBLE : View.VISIBLE);
+        showPanorama();
         infoBtn.setPage(lvl);
         infoBtn.setContentDescription(pure ? "Clean view" : pro ? "Pro view" : "Standard view");
     }
@@ -2454,7 +2489,7 @@ public class MainActivity extends Activity {
         for(int slot=0;slot<recipeButtons.length;slot++) {
             int look=prefs.getInt("recipe"+slot+"_look",-1);
             boolean saved=look>=0 && look<FilmLooks.LOOK_NAMES.length;
-            recipeButtons[slot].setText((char)('A'+slot)+"    "+(saved?FilmLooks.DISPLAY_NAMES[look]:"+"));
+            recipeButtons[slot].setText((char)('A'+slot)+"  "+(saved?FilmLooks.DISPLAY_NAMES[look]:"empty"));
             recipeButtons[slot].setTextColor(saved?FilmLooks.FILM_ACCENTS[look]:SLATE_TXT);
         }
     }
@@ -2468,15 +2503,15 @@ public class MainActivity extends Activity {
                 .putInt(key+"wb",wbIdx).putInt(key+"ab",wbShiftAB).putInt(key+"gm",wbShiftGM)
                 .putInt(key+"sharp",sharpMode).putBoolean(key+"dr",dr400).apply();
         updateRecipeButtons();
-        showToast("Saved recipe "+(char)('A'+slot));
+        showToast("Saved as look "+(char)('A'+slot));
     }
 
     private void recallRecipe(int slot) {
         if (busy.get() || videoRecorder.isRecording()) { showToast("Camera busy"); return; }
         String key="recipe"+slot+"_";
         SharedPreferences p=getSharedPreferences(PREFS,MODE_PRIVATE);
-        if (!p.contains(key+"look")) { showToast("Hold an empty slot to save the current recipe"); return; }
-        currentLook=clampIdx(p.getInt(key+"look",0),FilmLooks.LOOK_NAMES.length);
+        if (!p.contains(key+"look")) { showToast("Empty · hold it to save the look you have now"); return; }
+        rememberFilm(clampIdx(p.getInt(key+"look",0),FilmLooks.LOOK_NAMES.length));
         toneIdx=clampIdx(p.getInt(key+"tone",1),FilmLooks.TONE_LABELS.length);
         grainLevel=clampIdx(p.getInt(key+"grain",0),FilmLooks.GRAIN_LABELS.length);
         bwTint=clampIdx(p.getInt(key+"tint",0),FilmLooks.BW_TINT_LABELS.length);
@@ -2490,32 +2525,21 @@ public class MainActivity extends Activity {
         glView.setBwTint(bwTint);
         selectWb(clampIdx(p.getInt(key+"wb",0),WB_LABELS.length));
         toggleQMenu(false);
-        showToast("Recipe "+(char)('A'+slot)+"   /   "+FilmLooks.LOOK_NAMES[currentLook]);
+        showToast("Look "+(char)('A'+slot)+" · "+FilmLooks.LOOK_NAMES[currentLook]);
     }
 
     private void refreshAllUi() {
-        // Top pill
-        String mStr = (currentMode == MODE_PHOTO) ? (hiRes16Mp ? "16 MP" : "4 MP") : MODE_SHORT[currentMode];
-
-        topModeTxt.setText(mStr);
-        topModeTxt.setTextColor(currentMode==MODE_VIDEO ? CRIMSON : SLATE_TXT);
+        modeKey.setText(MODE_NAMES[currentMode]+(currentMode==MODE_PHOTO && !hiRes16Mp ? " 4 MP" : ""));
         String lookDisp = FilmLooks.DISPLAY_NAMES[currentLook];
         if (currentLook == FilmLooks.LOOK_ACROS && bwTint > 0) {
             lookDisp = bwTint == 1 ? "Acros · Warm" : "Acros · Cool";
         }
         topLookTxt.setText(lookDisp);
-        topLookTxt.setTextColor(Color.WHITE);
         updateRailVisibility();
 
         // Floating Exposure Dock
         updateDockTelemetry();
-        boolean still=stillControls();
-        topFlashPill.setVisibility(still?View.VISIBLE:View.GONE);
-        tileXenon.setEnabled(still);
-        tileXenon.setAlpha(still?1f:.4f);
-        tileTv.setEnabled(still);
-        tileTv.setAlpha(still?1f:.55f);
-
+        topFlashPill.setVisibility(flashAllowed()?View.VISIBLE:View.GONE);
         boolean flashOn = (xenonMode > 0);
         topFlashTxt.setShadowLayer(4,0,1,Color.BLACK);
         topFlashIcon.setFlashState(xenonMode);
@@ -2538,63 +2562,10 @@ public class MainActivity extends Activity {
         proChipWb.setTextColor(wbChanged ? AMBER : Color.WHITE);
         evScaleView.invalidate();
 
-        for (int i = 0; i < guideBtns.length; i++) {
-            if (guideBtns[i] == null) continue;
-            boolean on = (proGuides & GUIDE_BITS[i]) != 0;
-            guideBtns[i].setTextColor(on ? AMBER : SLATE_TXT);
-            guideBtns[i].setText((on?"• ":"")+GUIDE_NAMES[i]);
-        }
-
-        updateRecipeButtons();
-        if (tileFrame!=null) {
-            setSetting((TextView)tileFrame.getChildAt(1), FRAMES[frameIdx], frameIdx!=0);
-            setSetting((TextView)tileZebra.getChildAt(1), zebra?"On":"Off", zebra);
-        }
-        // Segmented Mode Bar
-        qModeBtns[0].setText("Photo");
-        for (int i = 0; i < qModeBtns.length; i++) {
-            boolean act = (i == currentMode);
-            qModeBtns[i].setTextColor(act ? AMBER : 0xffaaa8a2);
-            qModeBtns[i].setTypeface(act ? UiType.bold : UiType.body);
-        }
-
-        // Highlight deviations from the shooting defaults.
-        setSetting(qValLook, FilmLooks.DISPLAY_NAMES[currentLook], currentLook != 0);
-        boolean limits=still && isoIdx==0 && xenonMode==0;
-        String tvTileVal=!still?"Auto":tvIdx>0?TV_LABELS[tvIdx]:limits && minTvIdx>0?"Min "+MIN_TV_SHORT[minTvIdx]:"Auto";
-        setSetting(qValTv, tvTileVal, still && tvIdx>0);
-        String isoTileVal=limits?"Max "+MAX_ISO_LABELS[maxAutoIsoIdx]:ISO_VALS[isoIdx].toUpperCase(Locale.US);
-        setSetting(qValIso, isoTileVal, isoIdx>0);
-        boolean wbMod = wbIdx > 0 || wbShiftAB != 0 || wbShiftGM != 0;
-        String wbTileVal = (wbShiftAB == 0 && wbShiftGM == 0)
-                ? WB_LABELS[wbIdx] : (WB_LABELS[wbIdx] + " " + WbShiftGridView.formatShift(wbShiftAB, wbShiftGM));
-        setSetting(qValWb, wbTileVal, wbMod);
-        setSetting(qValAf, AF_NAMES[afModeIdx], afModeIdx != 0);
-        setSetting(qValXenon, XENON_LABELS[xenonMode], xenonMode > 0);
-        setSetting(qValSteady, STEADY_LABELS[steadyMode], steadyMode != 0);
-        setSetting(qValDrive, DrivePolicy.LABELS[driveMode]+(driveMode!=DrivePolicy.QUALITY && !fastReady ? " · needs root" : ""), driveMode != DrivePolicy.QUICK);
-
-        setSetting(qValRes, hiRes16Mp ? "16 MP" : "4 MP", !hiRes16Mp);
-        setSetting(qValDr, dr400 ? "DR400" : "DR100", !dr400);
-        setSetting(qValSharp, SHARP_LABELS[sharpMode], sharpMode != 0);
-        int ts = TIMER_SECS[timerIdx];
-        setSetting(qValSlit, slitVertical ? "Vertical" : "Horizontal", slitVertical);
-        setSetting(qValSound, shutterSound ? "On" : "Off", shutterSound);
-        setSetting(qValDefCam, stockCamDisabled ? "Active" : "Set default", stockCamDisabled);
-        setSetting(qValBoot, bootLaunch ? "On" : "Off", bootLaunch);
-        if (sysEcoBtn != null) {
-            sysEcoBtn.setText(ecoIdleEnabled ? "Eco idle on" : "Eco idle off");
-            sysEcoBtn.setTextColor(ecoIdleEnabled ? MINT : SLATE_TXT);
-        }
+        if (qOverlay.getVisibility()==View.VISIBLE) settings.refresh();
         updateBatteryUi();
 
         updateShutterVisual();
-    }
-
-    private void setSetting(TextView valView, String text, boolean activeGlow) {
-        valView.setTextSize(text.length()>12?10f:text.length()>9?11.5f:13f);
-        valView.setText("AUTO".equals(text)?"Auto":text);
-        valView.setTextColor(activeGlow ? AMBER : Color.WHITE);
     }
 
     private static int isoNumber(int idx){
@@ -2607,7 +2578,8 @@ public class MainActivity extends Activity {
     }
 
     private ExposurePlanner.Plan currentPlan(){
-        ExposurePlanner.Plan held=armedPlan;
+        PanoShoot pano=panorama;
+        ExposurePlanner.Plan held=pano!=null && pano.plan!=null?pano.plan:armedPlan;
         if(held!=null)return held;
         if(!stillControls() || xenonMode!=0)return null;
         return ExposurePlanner.plan(reading(),TV_INDICES[tvIdx],TV_ISPD_DENOM[tvIdx],isoNumber(isoIdx),
@@ -2629,11 +2601,15 @@ public class MainActivity extends Activity {
         glView.setNightGain(p!=null?p.push():still?ISO_NIGHT_GAIN[isoIdx]:1f);
         glView.setPreviewEv(ExposurePlanner.previewEv(reading(),p));
         boolean video=currentMode==MODE_VIDEO;
-        dockLblTv.setText(video?"Video":tv?"Tv lock":p!=null&&p.belowFloor?"ISO limit":"Shutter");
+        dockLblTv.setText(video?"Video":p!=null&&p.belowFloor?"Slow shutter":"Shutter");
         dockValTv.setText(video?(videoRecorder.isRecording()?"REC":"1080p"):p!=null?p.timeText():tv?TV_LABELS[tvIdx]:liveShutter);
         dockValTv.setTextColor(video&&videoRecorder.isRecording()?CRIMSON:tv?AMBER:p!=null&&p.belowFloor?GOLD:Color.WHITE);
-        dockLblFnum.setText(video?"Rate":still?PROGRAMS[program()]:"Iris");
-        dockValFnum.setText(video?"30fps":String.format(Locale.US,"f/%.1f",still && (meter==null || liveFNum>6)?ExposurePlanner.APERTURE[currentZoomLevel]:liveFNum));
+        dockLblFnum.setText(video?"Rate":still?"Exposure":"Iris");
+        String iris=String.format(Locale.US,"f/%.1f",still && (meter==null || liveFNum>6)?ExposurePlanner.APERTURE[currentZoomLevel]:liveFNum);
+        dockValFnum.setText(video?"30fps":still?PROGRAMS[program()]:iris);
+        dockValFnum.setTextColor(still && program()!=0?AMBER:Color.WHITE);
+        dockLblFocal.setText(still?iris:"Lens");
+        fitReadout(dockValFnum);
         dockValIso.setText(p!=null?p.isoText():isoIdx>0?ISO_VALS[isoIdx]:liveAutoIso>0?String.valueOf(liveAutoIso):"—");
         dockValIso.setTextColor(isoIdx>0?AMBER:Color.WHITE);
         fitReadout(dockValTv);
@@ -2666,9 +2642,9 @@ public class MainActivity extends Activity {
         } else {
             d.setShape(GradientDrawable.OVAL);
             int c = Color.WHITE;
-            if (slitActive || currentMode == MODE_VIDEO) c = CRIMSON;
+            if (slitActive || panorama!=null || currentMode == MODE_VIDEO) c = CRIMSON;
             else if (currentMode == MODE_DOUBLE && doubleExpFirst != null) c = MINT;
-            else if (currentMode == MODE_SLIT) c = AMBER;
+            else if (currentMode == MODE_SLIT || currentMode == MODE_PANO) c = AMBER;
             else if (currentMode == MODE_RAPID) c = CYAN;
             d.setColor(c);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(68, 68);
@@ -2677,6 +2653,9 @@ public class MainActivity extends Activity {
         }
         shutterCore.setBackgroundDrawable(d);
     }
+
+    /** The settings already show what was chosen. */
+    private void sayChange(String text) { if (qOverlay.getVisibility()!=View.VISIBLE) showToast(text); }
 
     private void showToast(final String msg) {
         uiHandler.post(new Runnable() {
@@ -2731,7 +2710,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        cancelInspection();
         resumed=false;
+        dropFocusAhead=true;
         if (activeTray==TRAY_FILM) closeTray();
         isForeground = false;
         if (reopening!=null) removeReview();
@@ -2790,14 +2771,15 @@ public class MainActivity extends Activity {
 
     private void checkEcoIdleState() {
         if (!ecoIdleEnabled || !isForeground) return;
+        if (loupe!=null) { lastInteractionMs=System.currentTimeMillis(); return; }
         if (reviewRequested || reopening!=null || pendingSavePath!=null ||
-                videoRecorder.isRecording() || busy.get() || focusBusy.get() || slitActive) {
+                videoRecorder.isRecording() || busy.get() || focusBusy.get() || slitActive || panorama!=null) {
             glView.pace(null,0);
             lastInteractionMs = System.currentTimeMillis();
             return;
         }
         long idle = System.currentTimeMillis() - lastInteractionMs;
-        if (reviewLayer==null && currentMode==MODE_PHOTO && !ecoSleeping && idle>=5000) {
+        if (reviewLayer==null && photoView() && !ecoSleeping && idle>=5000) {
             glView.pace(gyroTrigger,idle>=ECO_DIM_MS ? 180 : 55);
         } else glView.pace(null,0);
         if (!ecoSleeping && idle >= ECO_SLEEP_MS) {
@@ -2810,7 +2792,8 @@ public class MainActivity extends Activity {
 
     private void enterEcoSleep() {
         if (ecoSleeping || reviewRequested || reopening!=null || busy.get() || focusBusy.get()
-                || videoRecorder.isRecording() || slitActive || pendingSavePath!=null) return;
+                || videoRecorder.isRecording() || slitActive || panorama!=null || pendingSavePath!=null) return;
+        cancelInspection();
         ecoSleeping = true;
         ecoDimmed = true;
         glView.pace(null,0);
@@ -2860,7 +2843,7 @@ public class MainActivity extends Activity {
                     if (cam == null || busy.get()) return;
                     try {
                         boolean isVideo = (currentMode == MODE_VIDEO);
-                        boolean needPrevCb = !isVideo && (currentMode != MODE_PHOTO || hudView.showsGuide(HudOverlayView.GUIDE_HIST));
+                        boolean needPrevCb = !isVideo && (!photoView() || hudView.showsGuide(HudOverlayView.GUIDE_HIST));
                         if (needPrevCb) attachPreviewBuffers(cam);
                         cam.startPreview();
                         engageContinuousAfIfEnabled(cam);
@@ -2945,6 +2928,8 @@ public class MainActivity extends Activity {
                             double sec=ExposurePlanner.seconds(shutterStr);
                             if(sec<=0 || iso<=0)return;
                             meter=ExposurePlanner.Meter.next(meter,sec,iso,fNum,currentZoomLevel,now);
+                            lastMeter=meter;
+                            lastMeterEv=currentEv;
                             liveShutter = shutterStr;
                             if (fNum >= 2.0f && fNum <= 16.0f) liveFNum = fNum;
                             liveAutoIso = iso;
@@ -2979,9 +2964,9 @@ public class MainActivity extends Activity {
     }
 
     private void configureAndStartPreview(SecCameraBridge c) throws Exception {
-        boolean isPhoto43 = (currentMode == MODE_PHOTO);
+        boolean isPhoto43 = photoView();
         boolean isVideo = (currentMode == MODE_VIDEO);
-        boolean use16Mp = isPhoto43 && hiRes16Mp;
+        boolean use16Mp = stillControls();
 
         if (isPhoto43) {
             curPrevW = 960; curPrevH = 720; curPrevFps = 30;
@@ -3019,7 +3004,7 @@ public class MainActivity extends Activity {
         c.setParameters(p);
 
         c.setPreviewTexture(boundSurfaceTexture);
-        boolean needPrevCb = !isVideo && (currentMode != MODE_PHOTO || hudView.showsGuide(HudOverlayView.GUIDE_HIST));
+        boolean needPrevCb = !isVideo && (!photoView() || hudView.showsGuide(HudOverlayView.GUIDE_HIST));
         if (needPrevCb) attachPreviewBuffers(c);
         else c.setPreviewCallbackWithBuffer(null);
         invalidateMeter();
@@ -3027,6 +3012,7 @@ public class MainActivity extends Activity {
         updateZoomDisplay(c.getCurrentZoomLevel());
         scheduleZoomReadback();
         applyFujiIspRegisters(c, true);
+        applyMains(c);
         if (use16Mp && xenonMode!=0 && ISO_ISPD_BOOST[isoIdx] > 0) c.setElectronicIsoValue(ISO_ISPD_BOOST[isoIdx]);
         engageContinuousAfIfEnabled(c);
         if (xenonMode > 0 && use16Mp) applyXenonIspRegisters(c, true);
@@ -3048,8 +3034,22 @@ public class MainActivity extends Activity {
         c.setExposureCompensation(p,use16Mp && isManual()?0:currentEv);
     }
 
+    private int mains() {
+        if (mainsIdx!=0) return mainsIdx==1 ? 50 : 60;
+        java.util.TimeZone zone=java.util.TimeZone.getDefault();
+        return ExposurePlanner.mainsAt(zone.getID(),zone.getRawOffset()/3600000);
+    }
+
+    /** The camera library takes the frequency from its sales region and ignores a request, so tell the ISP. Lasts until the camera closes. */
+    private void applyMains(SecCameraBridge c) {
+        ExposurePlanner.mains=mains();
+        if (c.writeIspReg(0x03,0x06,ExposurePlanner.mains==60 ? 2 : 1)) return;
+        ExposurePlanner.mains=50;
+        Log.w(TAG,"Lamp flicker setting refused");
+    }
+
     private void applyXenonParamsToObj(SecCameraBridge c, Object p) throws Exception {
-        boolean on = stillControls() && xenonMode>0;
+        boolean on = flashAllowed() && xenonMode>0;
         c.setParam(p, "flash-low-battery", "false");
         c.setParam(p, "flash-standby", on ? "on" : "off");
         c.setParam(p, "flash-mode", on ? "fillin" : "off");
@@ -3072,7 +3072,7 @@ public class MainActivity extends Activity {
     }
 
     private void engageContinuousAfIfEnabled(SecCameraBridge c) {
-        if (afModeIdx == 0 && c != null) c.startContinuousAF();
+        if (afModeIdx == 0 && c != null && panorama==null) c.startContinuousAF(); // A panorama keeps its first focus.
     }
 
     private void attachPreviewBuffers(final SecCameraBridge c) {
@@ -3166,7 +3166,7 @@ public class MainActivity extends Activity {
     }
 
     private void setXenonMode(int targetMode) {
-        if(!stillControls() || busy.get())return;
+        if((targetMode!=0?!flashAllowed():!stillControls()) || busy.get())return;
         xenonMode = clampIdx(targetMode, XENON_LABELS.length);
         savePrefs();
         refreshAllUi();
@@ -3200,7 +3200,7 @@ public class MainActivity extends Activity {
         if (!hiRes16Mp) { xenonMode=0; if(isoIdx>7)isoIdx=0; }
         savePrefs();
         refreshAllUi();
-        showToast(hiRes16Mp ? "16 MP electronic shutter" : "4 MP dual capture");
+        sayChange(hiRes16Mp ? "16 MP" : "4 MP");
         if (currentMode == MODE_PHOTO && cam != null) reconfigureCameraAsync();
     }
 
@@ -3251,7 +3251,8 @@ public class MainActivity extends Activity {
         int oldMode = currentMode;
         currentMode = newMode;
         applyInfoScreenLayout();
-        if(!stillControls()){xenonMode=0;if(isoIdx>7)isoIdx=0;}
+        if(!flashAllowed())xenonMode=0;
+        if(!stillControls() && isoIdx>7)isoIdx=0;
         savePrefs();
         refreshAllUi();
 
@@ -3260,10 +3261,14 @@ public class MainActivity extends Activity {
         else if (newMode == MODE_RAPID) showToast("Rapid · instant capture from preview");
         else if (newMode == MODE_DOUBLE) showToast("Double exposure · shoot the first frame");
         else if (newMode == MODE_SLIT) showToast("Slit-scan · " + (slitVertical ? "vertical" : "horizontal"));
+        if (oldMode!=newMode) centerFocusPoint();
 
-        boolean needReconfig = (oldMode != newMode) && (oldMode == MODE_PHOTO || newMode == MODE_PHOTO
-                || oldMode == MODE_VIDEO || newMode == MODE_VIDEO);
-        if (needReconfig && cam != null) reconfigureCameraAsync();
+        if (previewKind(oldMode)!=previewKind(newMode) && cam != null) reconfigureCameraAsync();
+    }
+
+    /** Modes of one kind share the camera's preview and photo setup. */
+    private int previewKind(int mode) {
+        return mode==MODE_VIDEO ? 0 : mode==MODE_PANO || mode==MODE_PHOTO && hiRes16Mp ? 1 : mode==MODE_PHOTO ? 2 : 3;
     }
 
     private void cancelCreativeState() {
@@ -3271,6 +3276,7 @@ public class MainActivity extends Activity {
         if (doubleExpFirst != null) { doubleExpFirst.recycle(); doubleExpFirst = null; }
         hudView.setGhostOverlay(null, 0);
         hudView.setLiveSlit(null, -1f, false);
+        finishPanorama();
         updateShutterVisual();
     }
 
@@ -3282,7 +3288,7 @@ public class MainActivity extends Activity {
         if (c == null) return;
         int effAB = FilmLooks.ISP_BASE_AB[currentLook] + wbShiftAB;
         int effGM = FilmLooks.ISP_BASE_GM[currentLook] + wbShiftGM;
-        int effTone = Math.max(1, Math.min(5, FilmLooks.ISP_BASE_TONE[currentLook] + (toneIdx - 1)));
+        int effTone = FilmLooks.ISP_BASE_TONE[currentLook];
         c.applyFujiIspRecipe(
                 dr400,
                 SHARP_REGS[sharpMode],
@@ -3302,8 +3308,13 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void rememberFilm(int idx) {
+        if (currentLook!=idx) previousLook=currentLook;
+        currentLook=idx;
+    }
+
     private void selectFilmLook(int idx) {
-        currentLook = idx;
+        rememberFilm(idx);
         glView.setFilmLook(idx);
         savePrefs();
         refreshAllUi();
@@ -3344,7 +3355,7 @@ public class MainActivity extends Activity {
         focusTriedAt = 0;
         savePrefs();
         refreshAllUi();
-        showToast("Focus: " + AF_NAMES[idx]);
+        sayChange("Focus · " + AF_NAMES[idx]);
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null || busy.get()) return;
@@ -3387,6 +3398,8 @@ public class MainActivity extends Activity {
     }
 
     private void jumpToZoomStep(final int target) {
+        dropFocusAhead=true;
+        zoomMovedAt=android.os.SystemClock.elapsedRealtime();
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null || busy.get()) return;
@@ -3402,25 +3415,55 @@ public class MainActivity extends Activity {
 
     // --- Tack-Sharp Autofocus ---
 
-    private void triggerTouchFocus(final float nx, final float ny) {
-        if (busy.get() || !focusBusy.compareAndSet(false, true)) return;
+    private void triggerTouchFocus(final float nx, final float ny) { triggerTouchFocus(nx,ny,false); }
+
+    private void aimAt(float x,float y) {
+        afMoved=true;
+        afX=x;
+        afY=y;
+        hudView.setFocusPoint(x,y);
+    }
+
+    private void centerFocusPoint() {
+        if (FinderTools.centered(afX,afY)) return;
+        aimAt(.5f,.5f);
+        focusTriedAt=0;
+    }
+
+    /**
+     * @param reuse for the shutter button, which passes its half-press point on every shot. Keeps a
+     * focus from the last few seconds if nothing has moved, and the outcome of focusing ahead, good
+     * or bad, once.
+     */
+    private void triggerTouchFocus(final float nx, final float ny, final boolean reuse) {
+        if (!reuse) aimAt(nx,ny);
+        if (panorama!=null || busy.get() || !focusBusy.compareAndSet(false, true)) return;
+        if (!reuse) dropFocusAhead=true;
         hudView.setAfState(HudOverlayView.AF_FOCUSING, nx, ny);
         camExec.execute(new Runnable() {
             @Override public void run() {
                 if (cam == null) { focusBusy.set(false); return; }
                 try {
-                    cam.stopContinuousAF();
-                    cam.cancelAutoFocus();
-                    if (afModeIdx != 2 && afModeIdx != 3) cam.setTouchFocusArea(nx, ny);
-                    final CountDownLatch latch = new CountDownLatch(1);
-                    final AtomicBoolean okRef = new AtomicBoolean(false);
-                    cam.autoFocus(new SecCameraBridge.AfListener() {
-                        @Override public void onAutoFocus(boolean ok) { okRef.set(ok); latch.countDown(); }
-                    });
-                    latch.await(2500, TimeUnit.MILLISECONDS);
-                    boolean locked = okRef.get();
+                    long now=android.os.SystemClock.elapsedRealtime();
+                    boolean still=reuse && !afMoved && DrivePolicy.focusStillGood(now,focusTriedAt,focusedZoom,
+                            currentZoomLevel,gyroTrigger.lastMotion(),gyroTrigger.sensing(now));
+                    boolean locked=still && focusedAt!=0,keep=locked || still && aheadFresh;
+                    aheadFresh=false;
+                    if (!keep) {
+                        cam.stopContinuousAF();
+                        cam.cancelAutoFocus();
+                        if (nx==afX && ny==afY) afMoved=false;
+                        if (afModeIdx != 2 && afModeIdx != 3) cam.setTouchFocusArea(nx, ny);
+                        final CountDownLatch latch = new CountDownLatch(1);
+                        final AtomicBoolean okRef = new AtomicBoolean(false);
+                        cam.autoFocus(new SecCameraBridge.AfListener() {
+                            @Override public void onAutoFocus(boolean ok) { okRef.set(ok); latch.countDown(); }
+                        });
+                        latch.await(2500, TimeUnit.MILLISECONDS);
+                        locked = okRef.get();
+                    } else Log.i("ECamReview","half-press kept the focus from "+(now-focusTriedAt)+" ms ago, good="+locked);
                     hudView.setAfState(locked ? HudOverlayView.AF_LOCKED : HudOverlayView.AF_FAILED);
-                    noteFocus(locked,currentZoomLevel);
+                    if (!keep) noteFocus(locked,currentZoomLevel);
                     if (locked) {
                         focusLockedRecently = true;
                         focusLockUntilMs = System.currentTimeMillis() + 4000L;
@@ -3438,7 +3481,7 @@ public class MainActivity extends Activity {
                             if (afModeIdx == 0) {
                                 camExec.execute(new Runnable() {
                                     @Override public void run() {
-                                        if (cam != null && !busy.get()) {
+                                        if (cam != null && !busy.get() && panorama==null) {
                                             try {
                                                 Object p = cam.getParameters();
                                                 cam.setParam(p, "focus-mode", "continuous");
@@ -3465,8 +3508,11 @@ public class MainActivity extends Activity {
         else if (wideFastHeld) desired = "optical-wide-start";
         else if (wideSlowHeld) desired = "slow-wide-start";
 
+        if (panorama!=null) desired="zoom-stop"; // All photos need the same focal length.
         if (desired.equals(activeZoomAction)) return;
         activeZoomAction = desired;
+        dropFocusAhead=true;
+        zoomMovedAt=android.os.SystemClock.elapsedRealtime();
         final String act = desired;
 
         camExec.execute(new Runnable() {
@@ -3520,7 +3566,14 @@ public class MainActivity extends Activity {
 
     private void updateZoomDisplay(final int level) {
         if(level<0 || level>=ExposurePlanner.MM.length)return;
-        if(currentZoomLevel!=level){currentZoomLevel=level;invalidateMeter();}
+        if(currentZoomLevel!=level){
+            currentZoomLevel=level;
+            zoomMovedAt=android.os.SystemClock.elapsedRealtime();
+            // The old reading stays usable, corrected for the lens opening, until a new one arrives.
+            ExposurePlanner.Meter m=meter;
+            if(m!=null)meter=m.at(level);
+            acceptMeterAt=zoomMovedAt+120;
+        }
         uiHandler.post(new Runnable(){public void run(){
             if(lastLoggedStep!=level){
                 lastLoggedStep=level;
@@ -3534,7 +3587,12 @@ public class MainActivity extends Activity {
     // SHUTTER DISPATCH: 16MP PHOTO, 1080p VIDEO, RAPID, 2X, SLIT-SCAN
     // =========================================================================
 
-    private void onShutterPressed() {
+    private void onShutterPressed() { onShutterPressed(false); }
+
+    /** @param one a tap on the screen, which takes one photo in every drive. A burst needs the button. */
+    private void onShutterPressed(boolean one) {
+        onePhoto=one;
+        cancelInspection();
         if (qOverlay.getVisibility() == View.VISIBLE) { toggleQMenu(false); return; }
         if (activeTray != TRAY_NONE) { closeTray(); return; }
         if (currentMode == MODE_VIDEO) {
@@ -3543,6 +3601,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (slitActive) { finishSlitScan(); return; }
+        if (panorama!=null) { finishPanorama(); return; }
         int delay = TIMER_SECS[timerIdx];
         if (delay > 0) runCountdownThenShoot(delay);
         else dispatchShoot();
@@ -3571,6 +3630,7 @@ public class MainActivity extends Activity {
         else if (currentMode == MODE_RAPID) captureRapidSnap();
         else if (currentMode == MODE_DOUBLE) handleDoubleExposure();
         else if (currentMode == MODE_SLIT) startSlitScan();
+        else if (currentMode == MODE_PANO) { if (panorama==null) startPanorama(); else capturePhoto(); }
     }
 
     // --- 1080p Barebones Video Recording ---
@@ -3668,7 +3728,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean holdToShoot() {
-        return fastReady && driveMode==DrivePolicy.BURST && stillControls() && xenonMode==0 && TIMER_SECS[timerIdx]==0;
+        return fastReady && driveMode==DrivePolicy.BURST && currentMode==MODE_PHOTO && hiRes16Mp && xenonMode==0 && TIMER_SECS[timerIdx]==0;
     }
 
     private void releaseShutter() {
@@ -3686,9 +3746,7 @@ public class MainActivity extends Activity {
         fastReady=mode!=DrivePolicy.QUALITY && IspLine.open();
         savePrefs();
         refreshAllUi();
-        if (mode==DrivePolicy.QUALITY) showToast("Quality · lowest noise, slower");
-        else if (!fastReady) askForFast.run();
-        else showToast(mode==DrivePolicy.QUICK ? "Quick · live view returns sooner" : "Burst · hold the shutter");
+        if (mode!=DrivePolicy.QUALITY && !fastReady) askForFast.run();
     }
 
     private static volatile boolean rootAsked; // Once per app start. The Drive tile can ask again.
@@ -3712,7 +3770,7 @@ public class MainActivity extends Activity {
                             fastReady=granted;
                             refreshAllUi();
                             // Keep the choice, so a missed prompt is asked again at the next start.
-                            if (!granted) showToast("Fast shooting is off · tap Drive to allow root");
+                            if (!granted) showToast("Fast shooting is off · Settings, Shutter button, to allow root");
                         }
                     });
                 }
@@ -3721,7 +3779,7 @@ public class MainActivity extends Activity {
     };
 
     private boolean suitsQuick(ExposurePlanner.Plan p) {
-        return fastReady && p!=null && hiRes16Mp && xenonMode==0 && currentMode==MODE_PHOTO && quickStalls<2
+        return fastReady && p!=null && stillControls() && xenonMode==0 && quickStalls<2
                 && DrivePolicy.useBurst(driveMode,p.sec);
     }
 
@@ -3730,9 +3788,8 @@ public class MainActivity extends Activity {
     /** The exposure to shoot. Automatic ones use speeds the sensor really keeps, and fast drives shorten dim ones. */
     private ExposurePlanner.Plan drivePlan(ExposurePlanner.Plan p) {
         if (p==null || !autoExposure()) return p;
-        int d=fastReady ? DrivePolicy.dimDenominator(driveMode,true,p.sec) : 0;
-        if (d==0) d=ExposurePlanner.flickerSafe(p.sec);
-        return d==0 ? p : p.at(d);
+        return fastReady && DrivePolicy.dim(driveMode,true,p.sec)
+                ? p.dim(equivalentMm[currentZoomLevel],ExposurePlanner.mains) : p.flickerFree(ExposurePlanner.mains).leveled();
     }
 
     private void armQuick() {
@@ -3753,10 +3810,8 @@ public class MainActivity extends Activity {
         QuickBurst burst=new QuickBurst(cam,quickDir(),glView);
         armedBurst=burst;
         applyFujiIspRegisters(cam,false);
-        // In dim light the viewfinder is slower than 30 fps, and the start cannot be timed.
-        ExposurePlanner.Plan scene=planForShot();
-        boolean dim=scene!=null && DrivePolicy.dimDenominator(driveMode,autoExposure(),scene.sec)!=0;
-        burst.arm(plan.hal,plan.denom,String.valueOf(Math.min(3200,plan.iso)),plan.boost(),!dim,currentZoomLevel);
+        glView.takeLevel();
+        burst.arm(plan.hal,plan.denom,String.valueOf(Math.min(3200,plan.iso)),plan.boost(),true,currentZoomLevel);
         armedFrames=glView.framesSeen();
         armedAt=android.os.SystemClock.elapsedRealtime();
         armedPlan=plan;
@@ -3789,16 +3844,29 @@ public class MainActivity extends Activity {
         long now=android.os.SystemClock.elapsedRealtime();
         ExposurePlanner.Plan p=currentPlan();
         if (p!=null) { lastPlan=p; lastPlanKey=key; lastPlanAt=now; return p; }
-        return stillControls() && xenonMode==0 && lastPlan!=null && key.equals(lastPlanKey) && now-lastPlanAt<4000 ? lastPlan : null;
+        if (!stillControls() || xenonMode!=0) return null;
+        if (lastPlan!=null && key.equals(lastPlanKey) && now-lastPlanAt<4000) return lastPlan;
+        // The lens moved, or a setting changed, since then.
+        ExposurePlanner.Meter m=lastMeter;
+        if (m==null || now-m.at>4000 || lastMeterEv!=currentEv) return null;
+        return ExposurePlanner.plan(m.at(currentZoomLevel),TV_INDICES[tvIdx],TV_ISPD_DENOM[tvIdx],isoNumber(isoIdx),
+                ExposurePlanner.floor(minTvIdx,equivalentMm[currentZoomLevel]),MAX_ISO_VALS[maxAutoIsoIdx]);
     }
 
     private void focusForShot() throws Exception {
         long now=android.os.SystemClock.elapsedRealtime();
         // This press already tried to focus. Shoot rather than hunt again.
-        if (now-focusTriedAt<(halfHeld ? 8000 : 1500)) return;
-        if (afModeIdx!=1 || focusLockedRecently || DrivePolicy.focusStillGood(now,focusedAt,focusedZoom,
-                currentZoomLevel,gyroTrigger.lastMotion(),gyroTrigger.sensing(now))) return;
-        hudView.setAfState(HudOverlayView.AF_FOCUSING, 0.5f, 0.5f);
+        if (!afMoved && now-focusTriedAt<(halfHeld ? 8000 : 1500)) return;
+        // Nothing has moved since the last attempt, so another would end the same way, good or bad.
+        // Continuous focus watches the center. A point chosen elsewhere has to be focused for the shot.
+        boolean aside=!FinderTools.centered(afX,afY);
+        if (afModeIdx!=1 && !(afModeIdx==0 && aside)) return;
+        if (!afMoved && (focusLockedRecently || DrivePolicy.focusStillGood(now,focusTriedAt,focusedZoom,
+                currentZoomLevel,gyroTrigger.lastMotion(),gyroTrigger.sensing(now)))) return;
+        if (afModeIdx==0) { cam.stopContinuousAF(); cam.cancelAutoFocus(); }
+        if (aside || afMoved) cam.setTouchFocusArea(afX,afY);
+        afMoved=false;
+        hudView.setAfState(HudOverlayView.AF_FOCUSING, afX, afY);
         final CountDownLatch done=new CountDownLatch(1);
         final int zoom=currentZoomLevel;
         cam.autoFocus(new SecCameraBridge.AfListener() {
@@ -3809,6 +3877,54 @@ public class MainActivity extends Activity {
             }
         });
         done.await(1500, TimeUnit.MILLISECONDS);
+    }
+
+    /** True when nothing else needs the camera and this composition has not been focused yet. */
+    private boolean wantsFocusAhead() {
+        if (!focusAhead || cam==null || !isForeground || !photoView() || panorama!=null || afModeIdx!=1 || ecoDimmed || ecoSleeping
+                || busy.get() || focusBusy.get() || halfHeld || armedBurst!=null || focusLockedRecently || pendingShot
+                || reviewLayer!=null || reviewRequested || !"zoom-stop".equals(activeZoomAction) || videoRecorder.isRecording()) return false;
+        long now=android.os.SystemClock.elapsedRealtime();
+        return DrivePolicy.focusAhead(now,Math.max(aheadAt,focusTriedAt),focusedZoom,currentZoomLevel,zoomMovedAt,
+                gyroTrigger.lastMotion(),gyroTrigger.sensing(now));
+    }
+
+    // Runs on the main thread about seven times a second while the camera is still.
+    private final Runnable focusAheadCheck=new Runnable() {
+        public void run() {
+            if (!wantsFocusAhead() || !aheadQueued.compareAndSet(false,true)) return;
+            dropFocusAhead=false;
+            camExec.execute(new Runnable() {
+                public void run() {
+                    try { if (wantsFocusAhead()) focusAheadNow(); }
+                    catch (Throwable t) { Log.w(TAG,"Focus ahead",t); aheadAt=android.os.SystemClock.elapsedRealtime(); }
+                    finally { aheadQueued.set(false); }
+                }
+            });
+        }
+    };
+
+    /** Camera worker only. Holds it until the lens is focused, so nothing else talks to the camera meanwhile. A zoom ends it. */
+    private void focusAheadNow() throws Exception {
+        final CountDownLatch done=new CountDownLatch(1);
+        final AtomicBoolean good=new AtomicBoolean();
+        final int zoom=currentZoomLevel;
+        long from=android.os.SystemClock.elapsedRealtime();
+        afMoved=false;
+        cam.setTouchFocusArea(afX,afY);
+        cam.autoFocus(new SecCameraBridge.AfListener() {
+            @Override public void onAutoFocus(boolean ok) { good.set(ok); done.countDown(); }
+        });
+        while (!done.await(12,TimeUnit.MILLISECONDS)) {
+            if (!dropFocusAhead && android.os.SystemClock.elapsedRealtime()-from<1600) continue;
+            cam.cancelAutoFocus();
+            break;
+        }
+        noteFocus(good.get(),zoom);
+        aheadFresh=true;
+        aheadAt=focusTriedAt;
+        Log.i("ECamReview","focus ahead ok="+good.get()+" ms="+(focusTriedAt-from)+" dropped="+dropFocusAhead+" zoom="+zoom);
+        if (dropFocusAhead) { aheadAt=0; focusTriedAt=0; aheadFresh=false; }
     }
 
     private void noteFocus(boolean ok,int zoom) {
@@ -3827,15 +3943,16 @@ public class MainActivity extends Activity {
 
     private void capturePhoto() {
         if (!busy.compareAndSet(false, true)) {
-            if (capturing && !holdToShoot()) pendingShot=true;
+            if (capturing && (onePhoto || !holdToShoot())) pendingShot=true;
             return;
         }
         capturing=true;
         pendingShot=false;
         final long pressed=android.os.SystemClock.elapsedRealtime();
-        final boolean use16Mp = hiRes16Mp;
-        final boolean useSteady = (steadyMode == 1) || (steadyMode == 0 && currentZoomLevel >= 7);
-        final long steadyBudget=GyroSteadyTrigger.budgetMs(currentZoomLevel);
+        final boolean use16Mp = stillControls();
+        final PanoShoot pano=panorama;
+        final boolean useSteady = (steadyMode == 1) || (steadyMode == 0 && (currentZoomLevel >= 7 || panorama!=null));
+        final long steadyBudget=panorama!=null ? 300 : GyroSteadyTrigger.budgetMs(currentZoomLevel);
         final int xMode = use16Mp?xenonMode:0;
         final int look = currentLook;
         final int grain = grainLevel;
@@ -3844,23 +3961,36 @@ public class MainActivity extends Activity {
         final int lockedTvIdx = tvIdx;
         final int lockedIsoIdx = isoIdx;
         final int lockedZoom=currentZoomLevel;
-        final ExposurePlanner.Plan lockedPlan=drivePlan(planForShot());
-        final boolean auto=autoExposure();
+        final ExposurePlanner.Plan lockedPlan=pano!=null && pano.plan!=null ? pano.plan : drivePlan(planForShot());
+        final boolean auto=autoExposure() && pano==null; // A panorama has one exact exposure.
         if(use16Mp && xMode==0 && lockedPlan==null){
-            finishCapture(); showToast("Waiting for a fresh meter reading"); return;
+            // Keep the press and fire as soon as the camera has measured the light.
+            finishCapture();
+            if(meterWaitUntil==0)meterWaitUntil=pressed+METER_WAIT_MS;
+            if(pressed<meterWaitUntil){
+                uiHandler.postDelayed(new Runnable(){public void run(){dispatchShoot();}},40);
+                return;
+            }
+            meterWaitUntil=0;
+            showToast("Could not measure the light · try again");
+            finishPanorama();
+            return;
         }
+        meterWaitUntil=0;
+        if (pano!=null && !aimed(pano,lockedPlan)) { finishCapture(); return; }
         final boolean quick=use16Mp && suitsQuick(lockedPlan);
-        final boolean hold=quick && driveMode==DrivePolicy.BURST;
-        if (driveMode==DrivePolicy.BURST && use16Mp && lockedPlan!=null && !quick) showToast("Too dark for burst · single shot");
+        final boolean hold=quick && driveMode==DrivePolicy.BURST && !onePhoto && pano==null;
+        if (driveMode==DrivePolicy.BURST && !onePhoto && pano==null && use16Mp && lockedPlan!=null && !quick) showToast("Too dark for burst · single shot");
         final int shot=++shotId;
-        awaitingPreview=true;
+        awaitingPreview=pano==null;
+        glimpsed=false;
         thumbView.invalidate();
         reviewRequested=false;
         final int lockedIspdIso = ISO_ISPD_BOOST[lockedIsoIdx];
         final float lockedNightGain = ISO_NIGHT_GAIN[lockedIsoIdx];
         final int lockedExifIso = ISO_EXIF_OVERRIDE[lockedIsoIdx];
         // Quick shots allocate nothing here. A GC pause could upset the burst timing.
-        final boolean prepareEarly=use16Mp && !quick && xMode==0 && FilmLooks.needsCpuPass(look,grain,tone,lockedNightGain);
+        final boolean prepareEarly=use16Mp && !quick && pano==null && xMode==0 && FilmLooks.needsCpuPass(look,grain,tone,lockedNightGain);
         if (prepareEarly) {
             try { procExec.execute(ImageProcessor.PREPARE_SAVE); }
             catch (RuntimeException ignored) { /* Save path can initialize lazily. */ }
@@ -3875,14 +4005,17 @@ public class MainActivity extends Activity {
                     if(lockedPlan!=null){
                         int step=cam.getCurrentZoomLevel();
                         if(step>=0 && step!=lockedZoom){
+                            // The lens was still moving. Plan again for where it is now.
                             updateZoomDisplay(step);
                             failedShot(shot,null);
-                            showToast("Zoom changed — wait for the meter");
+                            if(++zoomRetries<=6)pendingShot=true;
+                            else { zoomRetries=0; showToast("Lens still moving · try again"); }
                             return;
                         }
+                        zoomRetries=0;
                     }
                     if (quick) {
-                        shootQuick(shot,pressed,lockedPlan,hold,auto,useSteady ? steadyBudget : 0,look,grain,tone,tint);
+                        shootQuick(shot,pressed,lockedPlan,hold,auto,useSteady ? steadyBudget : 0,look,grain,tone,tint,pano);
                         holderNotSubmitted=false;
                         return;
                     }
@@ -3893,7 +4026,7 @@ public class MainActivity extends Activity {
                     }
 
                     final long focusStart=android.os.SystemClock.elapsedRealtime();
-                    focusForShot();
+                    if (pano==null || pano.first()) focusForShot();
 
                     try { cam.setPreviewCallbackWithBuffer(null); } catch (Throwable ignored) {}
 
@@ -3928,7 +4061,7 @@ public class MainActivity extends Activity {
                         // the shutter pulse. Only the JPEG is ever saved.
                         final float previewGain=effNightGain;
                         out=nextPhotoFile(look,grain,tone,previewGain);
-                        early=(xMode!=0 || ParallelJpeg.headroom()<64) ? null : new SecCameraBridge.JpegListener() {
+                        early=(xMode!=0 || pano!=null || ParallelJpeg.headroom()<64) ? null : new SecCameraBridge.JpegListener() {
                             public void onJpeg(byte[] data) {
                                 if (shotId!=shot || !awaitingPreview) return;
                                 final long arrived=android.os.SystemClock.elapsedRealtime();
@@ -3956,6 +4089,7 @@ public class MainActivity extends Activity {
                         cam.recordingTakePicture();
                     }
                     hudView.triggerShutterFlash();
+                    if (pano!=null) pano.turn=pano.guide.where();
 
                     final byte[][] holder = new byte[1][];
                     final CountDownLatch latch = new CountDownLatch(1);
@@ -3980,7 +4114,7 @@ public class MainActivity extends Activity {
                         }).start();
                     }
 
-                    if (!prepareEarly && use16Mp && xMode==0 && FilmLooks.needsCpuPass(look,grain,tone,effNightGain)) {
+                    if (!prepareEarly && pano==null && use16Mp && xMode==0 && FilmLooks.needsCpuPass(look,grain,tone,effNightGain)) {
                         try { procExec.execute(ImageProcessor.PREPARE_SAVE); }
                         catch (RuntimeException ignored) { /* Save path can initialize lazily. */ }
                     }
@@ -3997,6 +4131,8 @@ public class MainActivity extends Activity {
                     if (jpeg == null || jpeg.length == 0) {
                         failedShot(shot,null);
                         showToast("Capture timed out · try again");
+                    } else if (pano!=null) {
+                        pano.accept(jpeg);
                     } else {
                         final GyroSteadyTrigger.Result sRes = steadyRes;
                         String actual="";
@@ -4044,7 +4180,7 @@ public class MainActivity extends Activity {
                                                         }
                                                     });
                                                 }
-                                            });
+                                            },null);
                                     if (!ok) ImageProcessor.saveJpeg(MainActivity.this, out, jpeg);
                                     long procMs = System.currentTimeMillis() - tp0;
 
@@ -4113,7 +4249,9 @@ public class MainActivity extends Activity {
                     if (holderNotSubmitted) failedShot(shot,null);
                     try { if (cam != null) { attachPreviewBuffers(cam); cam.startPreview(); } } catch (Throwable ignored) {}
                 } finally {
+                    Runnable next=pano!=null ? photoTaken(pano) : null;
                     finishCapture();
+                    if (next!=null) uiHandler.post(next); // Once the camera is free again.
                 }
             }
         });
@@ -4126,7 +4264,7 @@ public class MainActivity extends Activity {
     // Camera worker only. The HAL writes complete JPEGs into a hidden folder, so every
     // frame is on storage before its film look is developed.
     private void shootQuick(final int shot,final long pressed,final ExposurePlanner.Plan wanted,final boolean hold,final boolean auto,
-            long steadyBudget,final int look,final int grain,final int tone,final int tint) throws Exception {
+            long steadyBudget,final int look,final int grain,final int tone,final int tint,final PanoShoot pano) throws Exception {
         final java.util.TreeMap<Integer,File> frames=new java.util.TreeMap<Integer,File>();
         // A half-press locks automatic exposure. Manual settings must match what it locked.
         final boolean ready=armedBurst!=null && armedPlan!=null && (auto || armedPlan.same(wanted));
@@ -4141,11 +4279,14 @@ public class MainActivity extends Activity {
         final FirstFrame verdict=new FirstFrame();
         armedBurst=null;
         int taken=0;
-        final int[] time={0,0};
+        final SensorTime time=new SensorTime(plan.sec);
+        final AtomicBoolean developing=new AtomicBoolean();
+        final int count=hold ? DrivePolicy.BURST_FRAMES : DrivePolicy.quickFrames(plan.sec);
+        final Glimpse glimpse=new Glimpse(shot,pressed,armed,plan.errorEv);
         try {
             try { cam.setPreviewCallbackWithBuffer(null); } catch (Throwable ignored) {}
             // Focus while the exposure settles. The burst uses the viewfinder's exposure.
-            focusForShot();
+            if (pano==null || pano.first()) focusForShot();
             long focused=android.os.SystemClock.elapsedRealtime();
             while (!auto && !DrivePolicy.settled(glView.framesSeen()-first,
                     android.os.SystemClock.elapsedRealtime()-armed)) Thread.sleep(4);
@@ -4156,18 +4297,34 @@ public class MainActivity extends Activity {
             long fire=android.os.SystemClock.elapsedRealtime();
             Log.i("ECamReview",String.format(Locale.US,"quick plan %s iso=%d ev=%.2f auto=%b meter=%s/%d zoom=%d",plan.timeText(),plan.iso,plan.errorEv,auto,liveShutter,liveAutoIso,currentZoomLevel));
             hudView.triggerShutterFlash();
+            if (pano!=null) pano.turn=pano.guide.where();
             if (hold) {
                 activeBurst=burst;
                 if (!shutterHeld) burst.requestStop();
             }
-            if (auto) verdict.giveUp(); // Any first frame suits the scene. See DrivePolicy.quickFrames.
-            taken=burst.shoot(hold ? DrivePolicy.BURST_FRAMES : DrivePolicy.quickFrames(auto),new QuickBurst.Listener() {
+            if (count==1) verdict.giveUp(); // Nothing to compare it with.
+            glView.photoShown(glimpse);
+            taken=burst.shoot(count,new QuickBurst.Listener() {
                 public void onFrame(File f,int index) {
                     if (DrivePolicy.keepFrame(index)) synchronized (frames) { frames.put(index,f); }
                     else f.delete();
-                    if (index==1) showQuickThumb(f,base,shot,pressed,thumbReady,verdict,viewBack,plan.push(),look,grain,tone,tint);
+                    if (pano!=null) {
+                        if (count>1 && (index==1 || index==3)) verdict.measure(index,f);
+                        return;
+                    }
+                    if (index==1 && count==1) {
+                        // The only frame, so there is nothing to choose or to wait for.
+                        developing.set(true);
+                        developQuick(f,null,false,base,shot,1,1,plan,glimpse.correction(),time,pressed,thumbReady,look,grain,tone,tint);
+                    } else if (index==1) {
+                        showQuickThumb(f,base,shot,pressed,thumbReady,verdict,viewBack,plan.push(),look,grain,tone,tint);
+                    }
                     if (index==1 || index==3) {
-                        if (!auto) verdict.measure(index,f);
+                        if (count>1) {
+                            verdict.measure(index,f);
+                            if (index==1 && (plan.iso>=800 || FilmLooks.needsCpuPass(look,grain,tone,plan.push())))
+                                startFirstFrame(verdict,f,base,pressed,plan,time,look,grain,tone,tint);
+                        }
                         Log.i("ECamReview","quick frame "+index+" storedMs="+(android.os.SystemClock.elapsedRealtime()-pressed));
                     }
                 }
@@ -4187,12 +4344,20 @@ public class MainActivity extends Activity {
         }
         if (!live) viewBack.countDown();
         // Reading these takes 40 ms. They keep the photo's values after the view restarts.
-        if (taken>0) { time[0]=cam.imageTimeNum(); time[1]=cam.imageTimeDen(); }
+        if (taken>0 && live) time.set(cam.imageTimeNum(),cam.imageTimeDen());
+        else time.unknown();
         final java.util.TreeMap<Integer,File> got;
         synchronized (frames) { got=new java.util.TreeMap<Integer,File>(frames); }
         if (!got.containsKey(1) || !got.containsKey(3)) verdict.giveUp();
+        verdict.captured(got.get(1));
         if (got.isEmpty()) { failedShot(shot,null); showToast("Shot missed · try again"); }
-        else {
+        else if (pano!=null && glimpse.excess>1 && !pano.again) {
+            // The start missed its moment and this photo is too bright. The camera is still aimed, so take it again.
+            Log.i("ECamPano","too bright by "+glimpse.excess+", again");
+            pano.again=true;
+            for (File f:got.values()) f.delete();
+        } else if (pano!=null) { pano.again=false; pano.accept(got,verdict); }
+        else if (!developing.get()) {
             final String path=base.getAbsolutePath();
             uiHandler.post(new Runnable() { public void run() { if (shotId==shot) pendingSavePath=path; } });
             procExec.execute(new Runnable() {
@@ -4200,9 +4365,10 @@ public class MainActivity extends Activity {
                     try { viewBack.await(VIEW_FIRST_MS,TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
                     java.util.ArrayList<File> kept=chooseFrames(got,verdict,hold);
                     String stem=base.getName().substring(0,base.getName().length()-4);
+                    ImageProcessor.BurstInput input=kept.size()>1 ? new ImageProcessor.BurstInput(kept) : null;
                     for (int i=0;i<kept.size();i++) {
                         File out=i==0 ? base : new File(dcimDir,stem+String.format(Locale.US,"_%02d.jpg",i+1));
-                        developQuick(kept.get(i),out,i==0 ? shot : -1,i+1,kept.size(),plan,time[0],time[1],pressed,thumbReady,look,grain,tone,tint);
+                        developQuick(kept.get(i),input,i==0 && verdict.saved,out,i==0 ? shot : -1,i+1,kept.size(),plan,1f,time,pressed,thumbReady,look,grain,tone,tint);
                     }
                 }
             });
@@ -4231,18 +4397,109 @@ public class MainActivity extends Activity {
         Log.i("ECamReview","quick readyMs="+(android.os.SystemClock.elapsedRealtime()-pressed));
     }
 
+    /**
+     * The viewfinder shows the photo itself for a moment, 0.3 s after firing. Copies it to the corner
+     * and finds out whether the photo got the planned light.
+     */
+    private final class Glimpse implements CameraGlView.PhotoListener {
+        private final int shot;
+        private final long pressed,armed;
+        private final double errorEv;
+        private volatile double excess=1;
+        Glimpse(int shot,long pressed,long armed,double errorEv) { this.shot=shot; this.pressed=pressed; this.armed=armed; this.errorEv=errorEv; }
+
+        /** Factor for developing. One, unless the start missed its moment. */
+        float correction() { return (float)Math.pow(excess,-1/2.2); }
+
+        @Override public void onPhoto(int[] pixels,double level) {
+            long now=android.os.SystemClock.elapsedRealtime();
+            double finder=glView.levelSince(armed-300);
+            // The comparison needs the same view: a recent lock and no movement since.
+            boolean same=now-armed<2500 && gyroTrigger.sensing(now) && gyroTrigger.lastMotion()<armed;
+            if (same) excess=DrivePolicy.excess(finder,level,errorEv);
+            Log.i("ECamReview",String.format(Locale.US,"level finder=%.4f photo=%.4f plannedEv=%.2f same=%b excess=%.2f",finder,level,errorEv,same,excess));
+            final Bitmap b=Bitmap.createBitmap(pixels,CameraGlView.GLIMPSE_W,CameraGlView.GLIMPSE_H,Bitmap.Config.ARGB_8888);
+            uiHandler.post(new Runnable() {
+                public void run() {
+                    if (shot!=shotId || !awaitingPreview) { b.recycle(); return; }
+                    glimpsed=true;
+                    thumbView.setThumb(b,false);
+                    Log.i("ECamReview","glimpseMs="+(android.os.SystemClock.elapsedRealtime()-pressed));
+                }
+            });
+        }
+    }
+
+    /** The exposure time the sensor used. The camera can tell only after the view is back, when developing has begun. */
+    private static final class SensorTime implements ImageProcessor.LateDetails {
+        private final double planned;
+        private final CountDownLatch known=new CountDownLatch(1);
+        private volatile int num,den;
+        SensorTime(double planned) { this.planned=planned; }
+        void set(int num,int den) { this.num=num; this.den=den; known.countDown(); }
+        void unknown() { known.countDown(); }
+        boolean ready() { return known.getCount()==0; }
+        @Override public boolean apply(JpegMetadata meta) {
+            try { known.await(900,TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+            return meta.useSensorTime(num,den,planned);
+        }
+        String shown(ExposurePlanner.Plan plan) {
+            boolean usable=den==20000 && num>.5*den*planned && num<1.5*den*planned && num*2<=den;
+            return usable && Math.abs(num/(den*planned)-1)>.04 ? "1/"+Math.round((double)den/num) : plan.timeText();
+        }
+    }
+
     /** Compares the first burst frame with the third, away from the camera worker. See DrivePolicy.firstFrameGood. */
     private static final class FirstFrame {
         private final double[] level={-1,-1};
         private final CountDownLatch measured=new CountDownLatch(2);
         volatile File third;
+        private final CountDownLatch read=new CountDownLatch(1),finished=new CountDownLatch(1);
+        private byte[] first;
+        private File confirmed;
+        private Bitmap provisional;
+        private boolean previewTaken;
+        synchronized void offerPreview(Bitmap b) {
+            if (previewTaken || provisional!=null) b.recycle();
+            else provisional=b;
+        }
+        synchronized Bitmap takePreview() {
+            previewTaken=true;
+            Bitmap b=provisional;
+            provisional=null;
+            return b;
+        }
+        boolean saved; // Accessed only on procExec.
+        void captured(File file) { confirmed=file; finished.countDown(); }
+
+        byte[] candidate() throws InterruptedException {
+            // Give the measuring thread sole ownership until its read is done.
+            if (finished.getCount()==0 || !read.await(2,TimeUnit.SECONDS)) return null;
+            byte[] data=first;
+            first=null;
+            return data;
+        }
+        boolean accept(File raw) {
+            try {
+                return finished.await(8,TimeUnit.SECONDS) && raw.equals(confirmed)
+                        && measured.await(4,TimeUnit.SECONDS) && good();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
 
         void measure(final int index,final File f) {
             if (index==3) third=f;
             new Thread("ECamLevel") {
                 public void run() {
-                    try { level[index==1 ? 0 : 1]=ImageProcessor.brightness(ImageProcessor.readFile(f)); }
+                    try {
+                        byte[] data=ImageProcessor.readFile(f);
+                        level[index==1 ? 0 : 1]=ImageProcessor.brightness(data);
+                        if (index==1 && data.length<=8*1024*1024 && ParallelJpeg.headroom()>96) first=data;
+                    }
                     catch (Throwable t) { Log.w(TAG,"frame level",t); }
+                    if (index==1) read.countDown();
                     measured.countDown();
                 }
             }.start();
@@ -4254,6 +4511,34 @@ public class MainActivity extends Activity {
             return level[0]<0 || level[1]<0 || DrivePolicy.firstFrameGood(level[0],level[1]);
         }
         @Override public String toString() { return String.format(Locale.US,"first=%.1f settled=%.1f",level[0],level[1]); }
+    }
+
+    // Overlap the first development with the rest of capture. No camera or UI
+    // thread waits for this. The regular queue still owns deletion and review.
+    private void startFirstFrame(final FirstFrame verdict,final File raw,final File out,final long pressed,
+            final ExposurePlanner.Plan plan,final SensorTime time,final int look,final int grain,final int tone,final int tint) {
+        procExec.execute(new Runnable() {
+            public void run() {
+                try {
+                    byte[] jpeg=verdict.candidate();
+                    if (jpeg==null || ParallelJpeg.headroom()<80 || out.exists()) return;
+                    Log.i("ECamReview","lead startMs="+(android.os.SystemClock.elapsedRealtime()-pressed));
+                    ImageProcessor.Candidate candidate=new ImageProcessor.Candidate() {
+                        public boolean keep() { return verdict.accept(raw); }
+                        public boolean apply(JpegMetadata meta) { return time.apply(meta); }
+                    };
+                    verdict.saved=ImageProcessor.processJpegBytesFast(MainActivity.this,jpeg,out,look,grain,tone,
+                            plan.push(),saveIso(plan),null,true,true,new ImageProcessor.Preview() {
+                                public void ready(Bitmap b) { verdict.offerPreview(b); }
+                            },true,tint,null,candidate,plan.iso);
+                    Log.i("ECamReview","lead saved="+verdict.saved+" ms="+(android.os.SystemClock.elapsedRealtime()-pressed));
+                } catch (Throwable t) { Log.w(TAG,"Defer first frame",t); }
+            }
+        });
+    }
+
+    private static int saveIso(ExposurePlanner.Plan plan) {
+        return plan.exif()>0 ? plan.exif() : plan.iso>3200 ? plan.iso : 0;
     }
 
     /** Quick keeps one photo. Burst keeps every frame except a first one with too much gain. */
@@ -4277,11 +4562,10 @@ public class MainActivity extends Activity {
                 try {
                     viewBack.await(VIEW_FIRST_MS,TimeUnit.MILLISECONDS); // Decoding would compete with the restart.
                     long t=android.os.SystemClock.elapsedRealtime();
-                    Bitmap b=ImageProcessor.quickPreview(ImageProcessor.readFile(raw),look,grain,tone,gain,tint);
-                    if (!verdict.good()) {
-                        if (b!=null) b.recycle();
-                        b=ImageProcessor.quickPreview(ImageProcessor.readFile(verdict.third),look,grain,tone,gain,tint);
-                    }
+                    boolean good=verdict.good();
+                    Bitmap b=verdict.takePreview();
+                    if (!good && b!=null) { b.recycle(); b=null; }
+                    if (b==null) b=ImageProcessor.quickPreview(ImageProcessor.readFile(good ? raw : verdict.third),look,grain,tone,gain,tint);
                     if (b==null) return;
                     done.set(true);
                     publishPreview(shot,out.getAbsolutePath(),b,pressed,t,false);
@@ -4296,9 +4580,10 @@ public class MainActivity extends Activity {
         return dir;
     }
 
-    private void developQuick(final File raw,final File out,final int shot,final int number,final int total,
-            final ExposurePlanner.Plan plan,final int timeNum,final int timeDen,final long pressed,final AtomicBoolean thumbReady,
+    private void developQuick(final File raw,final ImageProcessor.BurstInput input,final boolean saved,final File out,final int shot,final int number,final int total,
+            final ExposurePlanner.Plan plan,final float correction,final SensorTime time,final long pressed,final AtomicBoolean thumbReady,
             final int look,final int grain,final int tone,final int tint) {
+        final float gain=plan.push()*correction;
         final String path=out.getAbsolutePath();
         final long received=android.os.SystemClock.elapsedRealtime();
         if (shot>=0) uiHandler.post(new Runnable() {
@@ -4307,29 +4592,41 @@ public class MainActivity extends Activity {
         procExec.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    byte[] jpeg=ImageProcessor.readFile(raw);
-                    String shown=plan.timeText();
-                    JpegMetadata exif=JpegMetadata.read(jpeg);
-                    if (exif!=null && exif.useSensorTime(timeNum,timeDen,plan.sec)
-                            && Math.abs(timeNum/(timeDen*plan.sec)-1)>.04 && timeNum*2<=timeDen)
-                        shown="1/"+Math.round((double)timeDen/timeNum);
-                    ImageProcessor.Preview corner=shot<0 || thumbReady.get() ? null : new ImageProcessor.Preview() {
-                        @Override public void ready(Bitmap b) { publishPreview(shot,path,b,pressed,received,false); }
-                    };
-                    int iso=plan.exif()>0 ? plan.exif() : plan.iso>3200 ? plan.iso : 0;
-                    if (!ImageProcessor.processJpegBytesFast(MainActivity.this,jpeg,out,look,grain,tone,plan.push(),iso,
-                            null,true,true,corner,true,tint,new Runnable() {
+                    long readStart=android.os.SystemClock.elapsedRealtime();
+                    Runnable published=new Runnable() {
+                        public void run() {
+                            if (shot<0) return;
+                            uiHandler.post(new Runnable() {
                                 public void run() {
-                                    uiHandler.post(new Runnable() {
-                                        public void run() {
-                                            if (shot>=0 && shotId==shot && review!=null && reopening==null) review.onJpegPublished(path);
-                                        }
-                                    });
+                                    if (shotId==shot && review!=null && reopening==null) review.onJpegPublished(path);
                                 }
-                            })) ImageProcessor.saveJpeg(MainActivity.this,out,jpeg);
+                            });
+                        }
+                    };
+                    long readMs=0;
+                    if (saved) {
+                        if (input!=null) input.prefetch(1);
+                        published.run();
+                    } else {
+                        byte[] jpeg=input==null ? ImageProcessor.readFile(raw) : input.read(number-1);
+                        readMs=android.os.SystemClock.elapsedRealtime()-readStart;
+                        boolean graded=FilmLooks.needsCpuPass(look,grain,tone,gain);
+                        // Decide once. Sensor readback may finish while the corner is being set up.
+                        boolean late=graded && !time.ready();
+                        if (!late) {
+                            JpegMetadata exif=JpegMetadata.read(jpeg);
+                            if (exif!=null) time.apply(exif);
+                        }
+                        ImageProcessor.Preview corner=shot<0 || thumbReady.get() ? null : new ImageProcessor.Preview() {
+                            @Override public void ready(Bitmap b) { publishPreview(shot,path,b,pressed,received,false); }
+                        };
+                        if (!ImageProcessor.processJpegBytesFast(MainActivity.this,jpeg,out,look,grain,tone,gain,saveIso(plan),
+                                null,true,true,corner,true,tint,published,late ? time : null,plan.iso))
+                            ImageProcessor.saveJpeg(MainActivity.this,out,jpeg);
+                    }
                     raw.delete();
-                    Log.i("ECamReview","quick saved "+number+"/"+total+" ms="+(android.os.SystemClock.elapsedRealtime()-pressed));
-                    String tag="16MP "+shown+" ISO"+plan.isoText()+" "+FilmLooks.LOOK_NAMES[look]+(total>1 ? " · "+number+"/"+total : "");
+                    Log.i("ECamReview","quick saved "+number+"/"+total+" ms="+(android.os.SystemClock.elapsedRealtime()-pressed)+" readMs="+readMs);
+                    String tag="16MP "+time.shown(plan)+" ISO"+plan.isoText()+" "+FilmLooks.LOOK_NAMES[look]+(total>1 ? " · "+number+"/"+total : "");
                     if (shot<0) { onPhotoSaved(out,tag); return; }
                     ensureMonotonicNewest(out);
                     lastSavedPath=path;
@@ -4533,6 +4830,238 @@ public class MainActivity extends Activity {
                 } catch (Throwable t) { Log.e(TAG, "slit save err", t); }
             }
         });
+    }
+
+    // --- Panorama: separate photos, led by a dot ---
+
+    private static final int PANORAMA_MM=85;       // Longer lenses would need the hand to be steadier than the dot.
+    private static final long PANORAMA_ROOM_MB=120; // Photos and the joined picture side by side.
+
+    /** One panorama while its photos are being taken. */
+    private final class PanoShoot {
+        final AimGuide guide;
+        volatile ExposurePlanner.Plan plan; // The first photo's exposure, for all of them.
+        volatile PanoramaJob job;
+        volatile double[] turn;
+        private volatile boolean arrived;
+        boolean again; // Camera worker. This photo is a second try.
+        private volatile Bitmap small;
+        PanoShoot(AimGuide guide) { this.guide=guide; }
+        boolean first() { return guide.view.count==0; }
+
+        void accept(final byte[] jpeg) {
+            final File to=job.next(turn);
+            arrived=true;
+            procExec.execute(new Runnable() { public void run() {
+                try { ImageProcessor.storeJpeg(to,jpeg); } catch (Throwable t) { Log.e(TAG,"Panorama photo",t); }
+            } });
+        }
+        /** The burst's files. Deciding between them takes a moment. */
+        void accept(final java.util.TreeMap<Integer,File> got,final FirstFrame verdict) {
+            final File to=job.next(turn);
+            arrived=true;
+            procExec.execute(new Runnable() { public void run() {
+                java.util.ArrayList<File> kept=got.size()>1 ? chooseFrames(got,verdict,false) : new java.util.ArrayList<File>(got.values());
+                for (int i=0;i<kept.size();i++) if (i>0 || !kept.get(i).renameTo(to)) kept.get(i).delete();
+            } });
+        }
+    }
+
+    private double panoramaFocal() { return Stitch.FOCAL*equivalentMm[currentZoomLevel]/23; }
+
+    /** The guide listens from the moment the mode is chosen, to learn the gyroscope's error first. */
+    private void syncTurnSensor() {
+        if (turnSensor==null) return;
+        boolean want=currentMode==MODE_PANO && resumed && !ecoSleeping && (reviewLayer==null || reopening!=null);
+        if (!want) {
+            turnSensor.stop();
+            AimGuide g=aim;
+            aim=null;
+            if (g==null) return;
+            float[] b=g.bias();
+            getSharedPreferences(PREFS,MODE_PRIVATE).edit().putFloat("gyro_x",b[0]).putFloat("gyro_y",b[1]).putFloat("gyro_z",b[2]).apply();
+            return;
+        }
+        if (aim==null) {
+            SharedPreferences sp=getSharedPreferences(PREFS,MODE_PRIVATE);
+            aim=new AimGuide(panoramaFocal(),sp.contains("gyro_x") ? new float[]{sp.getFloat("gyro_x",0),sp.getFloat("gyro_y",0),sp.getFloat("gyro_z",0)} : null);
+        }
+        turnSensor.start(aim,getWindowManager().getDefaultDisplay().getRotation());
+    }
+
+    private void showPanorama() {
+        if (hudView==null) return;
+        PanoShoot p=panorama;
+        hudView.setPanorama(currentMode==MODE_PANO,p!=null ? p.guide : aim);
+    }
+
+    private final TurnSensor.Listener onTurn=new TurnSensor.Listener() {
+        @Override public void onReady() {
+            if (panorama==null || !aimQueued.compareAndSet(false,true)) return;
+            uiHandler.post(new Runnable() { public void run() {
+                aimQueued.set(false);
+                PanoShoot p=panorama;
+                if (p!=null && (p.guide.view.state==AimGuide.HOLD || p.guide.view.state==AimGuide.TURN) && !busy.get() && isForeground) capturePhoto();
+            } });
+        }
+        @Override public void onMoved() {
+            if (panorama==null) return;
+            hudView.setUpright(FinderTools.uprightTurn(tilt,tiltKnown));
+            hudView.postInvalidate();
+        }
+    };
+
+    private void startPanorama() {
+        String problem=null;
+        if (turnSensor==null || !turnSensor.available()) problem="No motion sensor for panoramas";
+        else if (!ParallelJpeg.available()) problem="Not enough memory for a panorama · try again";
+        else if (joining) problem="Still joining the last panorama";
+        else if (equivalentMm[currentZoomLevel]>PANORAMA_MM) problem="Zoom out first · panoramas work up to "+PANORAMA_MM+" mm";
+        else try {
+            android.os.StatFs disk=new android.os.StatFs(dcimDir.getPath());
+            if ((long)disk.getAvailableBlocks()*disk.getBlockSize()>>20<PANORAMA_ROOM_MB) problem="Storage is almost full · free "+PANORAMA_ROOM_MB+" MB";
+        } catch (RuntimeException e) { Log.w(TAG,"Storage",e); }
+        if (problem!=null) { showToast(problem); return; }
+        AimGuide g=new AimGuide(panoramaFocal(),aim==null ? null : aim.bias());
+        aim=g;
+        turnSensor.start(g,getWindowManager().getDefaultDisplay().getRotation());
+        g.begin();
+        panorama=new PanoShoot(g);
+        hudView.addTaken(null,0);
+        hudView.setUpright(FinderTools.uprightTurn(tilt,tiltKnown));
+        applyInfoScreenLayout();
+        updateShutterVisual();
+        camExec.execute(new Runnable() { public void run() {
+            if (cam==null) return;
+            // One white balance for all photos.
+            try { cam.setAEAWBLockState(0,1); } catch (Throwable t) { Log.w(TAG,"Panorama color lock",t); }
+        } });
+        capturePhoto();
+    }
+
+    /** Main thread, just before a photo of the panorama. */
+    private boolean aimed(final PanoShoot p,ExposurePlanner.Plan plan) {
+        if (p.job==null) try {
+            p.plan=plan;
+            int mm=equivalentMm[currentZoomLevel];
+            p.job=new PanoramaJob(dcimDir,new SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(new Date()),currentLook,grainLevel,toneIdx,bwTint,
+                    plan.iso,plan.push(),panoramaFocal(),Stitch.BEND*23*23/(double)(mm*mm),plan.sec);
+            p.guide.exposure(plan.sec);
+            Log.i("ECamPano","start "+plan.timeText()+" iso="+plan.iso+" gain="+plan.push()+" mm="+mm);
+        } catch (Exception e) {
+            Log.e(TAG,"Panorama start",e);
+            showToast("Panorama could not start");
+            finishPanorama();
+            return false;
+        }
+        p.arrived=false;
+        p.turn=null;
+        p.small=null;
+        p.guide.shoot();
+        glView.requestProof(new CameraGlView.ProofListener() {
+            @Override public void onProof(int[] pixels) {
+                p.small=Bitmap.createBitmap(pixels,CameraGlView.PROOF_W,CameraGlView.PROOF_H,Bitmap.Config.RGB_565);
+            }
+        });
+        return true;
+    }
+
+    /** Camera worker, after every photo of the panorama, good or not. */
+    private Runnable photoTaken(final PanoShoot p) {
+        final boolean good=p.arrived && p.turn!=null;
+        p.guide.done(p.turn,good);
+        Log.i("ECamPano",String.format(Locale.US,"photo %d good=%b yaw=%.1f",p.guide.view.count,good,p.turn==null ? 0 : Math.toDegrees(Stitch.yawOf(p.turn))));
+        final double[] turn=p.turn;
+        return new Runnable() { public void run() {
+            if (panorama!=p) return;
+            if (good && p.small!=null) hudView.addTaken(p.small,(float)Math.toDegrees(Stitch.yawOf(turn)));
+            if (p.guide.view.state==AimGuide.FULL) finishPanorama();
+            else if (!good && p.guide.view.count==0) {
+                // The first one has no dot that would fire it again.
+                if (p.again) dispatchShoot(); else if (!pendingShot && !busy.get()) finishPanorama();
+            }
+            else hudView.postInvalidate();
+        } };
+    }
+
+    /** Ends the shooting. Photos already taken are joined, a single one becomes a normal photo. */
+    private void finishPanorama() {
+        final PanoShoot p=panorama;
+        if (p==null) { showPanorama(); return; }
+        panorama=null;
+        aim=new AimGuide(panoramaFocal(),p.guide.bias());
+        syncTurnSensor();
+        hudView.addTaken(null,0);
+        applyInfoScreenLayout();
+        updateShutterVisual();
+        camExec.execute(new Runnable() { public void run() {
+            if (cam!=null) {
+                try { cam.setAEAWBLockState(0,0); } catch (Throwable t) { Log.w(TAG,"Panorama color release",t); }
+                invalidateMeter();
+                engageContinuousAfIfEnabled(cam);
+            }
+            // After the last photo is on storage.
+            procExec.execute(new Runnable() { public void run() { settlePanorama(p); } });
+        } });
+    }
+
+    private void settlePanorama(PanoShoot p) {
+        final PanoramaJob job=p.job;
+        if (job==null) return;
+        int n=job.count();
+        if (n>1) {
+            try { job.seal(); } catch (java.io.IOException e) { Log.e(TAG,"Panorama notes",e); }
+            uiHandler.post(new Runnable() { public void run() { joinQueue.add(job); joinNext(); } });
+            return;
+        }
+        if (n==1) {
+            SensorTime time=new SensorTime(p.plan.sec);
+            time.unknown();
+            developQuick(job.only(),null,false,nextPhotoFile(job.look,job.grain,job.tone,job.gain),-1,1,1,p.plan,1f,time,
+                    android.os.SystemClock.elapsedRealtime(),new AtomicBoolean(true),job.look,job.grain,job.tone,job.tint);
+            showToast("One photo · saved as a normal photo");
+        }
+        procExec.execute(new Runnable() { public void run() { job.discard(); } });
+    }
+
+    // Main thread. One at a time, because each needs most of the memory.
+    private void joinNext() {
+        if (joining || joinQueue.isEmpty()) return;
+        joining=true;
+        joinPercent=0;
+        thumbView.invalidate();
+        final PanoramaJob job=joinQueue.remove();
+        showToast("Joining "+job.count()+" photos · you can keep shooting");
+        new Thread("ECamPanorama") {
+            public void run() {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND-1);
+                try {
+                    job.join(MainActivity.this,new PanoramaJob.Progress() {
+                        public void at(int percent) { joinPercent=percent; thumbView.postInvalidate(); }
+                    });
+                    onPhotoSaved(job.out,String.format(Locale.US,"Panorama saved · %d × %d · %d MP",job.width,job.height,Math.round(job.width*(float)job.height/1e6f)));
+                } catch (Throwable t) {
+                    Log.e(TAG,"Panorama",t);
+                    int kept=PanoramaJob.keepSingles(MainActivity.this,job.dir);
+                    showToast("Could not join them · kept "+kept+" single photos");
+                    loadLatestThumbnailAsync();
+                }
+                uiHandler.post(new Runnable() { public void run() {
+                    joining=false;
+                    joinPercent=-1;
+                    thumbView.invalidate();
+                    joinNext();
+                } });
+            }
+        }.start();
+    }
+
+    /** Panoramas interrupted by a crash or an empty battery. */
+    private void recoverPanoramas() {
+        procExec.execute(new Runnable() { public void run() {
+            final java.util.List<PanoramaJob> left=PanoramaJob.unfinished(MainActivity.this,dcimDir);
+            if (!left.isEmpty()) uiHandler.postDelayed(new Runnable() { public void run() { joinQueue.addAll(left); joinNext(); } },4000);
+        } });
     }
 
     // --- Thumbnail, Playback, Default Camera Switch & Wi-Fi ADB ---
@@ -4778,7 +5307,9 @@ public class MainActivity extends Activity {
     }
 
     private void openPlayback() {
+        cancelInspection();
         if (reviewLayer!=null || reviewRequested || !isForeground) return;
+        finishPanorama();
         if (videoRecorder.isRecording()) {
             stopVideoRecordingSync();
         }
@@ -4793,7 +5324,7 @@ public class MainActivity extends Activity {
         hideCaptureView();
         reviewRequested=false;
         final String path=pendingSavePath!=null ? pendingSavePath : lastSavedPath;
-        if (currentMode!=MODE_PHOTO) {
+        if (!photoView()) {
             Intent it=new Intent(this,PlaybackActivity.class);
             if (path!=null) it.putExtra("start_path",path);
             startActivity(it);
@@ -4986,6 +5517,9 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            boolean inspecting=loupe!=null;
+            cancelInspection();
+            if (inspecting && event.getKeyCode()==KeyEvent.KEYCODE_BACK) return true;
             boolean wasSleeping = ecoSleeping;
             wakeFromEcoIdle();
             if (wasSleeping && (event.getKeyCode() == KeyEvent.KEYCODE_FOCUS
@@ -5026,7 +5560,7 @@ public class MainActivity extends Activity {
                 if (activeTray != TRAY_NONE) closeTray();
                 halfHeld=true;
                 armQuick();
-                triggerTouchFocus(0.5f, 0.5f);
+                triggerTouchFocus(afX, afY, true);
             } else if (action == KeyEvent.ACTION_UP) releaseHalfPress();
             return true;
         }
@@ -5055,14 +5589,13 @@ public class MainActivity extends Activity {
         }
         if (code == KeyEvent.KEYCODE_BACK && action == KeyEvent.ACTION_DOWN) {
             if (qOverlay.getVisibility() == View.VISIBLE) {
-                if (qSysPage.getVisibility()==View.VISIBLE) {
-                    qSysPage.setVisibility(View.GONE);
-                    qMainPage.setVisibility(View.VISIBLE);
-                } else toggleQMenu(false);
+                if (helpPage.getVisibility()==View.VISIBLE) SettingsPanel.swap(qCardWrap,settings);
+                else toggleQMenu(false);
                 return true;
             }
             if (activeTray != TRAY_NONE) { finishTray(); return true; }
             if (videoRecorder.isRecording()) { stopVideoRecordingAsync(); return true; }
+            if (panorama!=null) { finishPanorama(); return true; }
             if (doubleExpFirst != null || slitActive) {
                 cancelCreativeState();
                 showToast("Cancelled");
@@ -5070,6 +5603,34 @@ public class MainActivity extends Activity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /** A word with a small arrow, on the picture. Tapping it opens a choice. */
+    private static final class DropKey extends TextView {
+        private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path arrow=new android.graphics.Path();
+        DropKey(Context c) {
+            super(c);
+            setTextColor(Color.WHITE);
+            setTextSize(14);
+            setTypeface(UiType.heading);
+            setSingleLine(true);
+            setIncludeFontPadding(false);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(18,0,42,0);
+            GradientDrawable d=new GradientDrawable();
+            d.setColor(0x73000000);
+            d.setCornerRadius(9);
+            setBackgroundDrawable(d);
+        }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float x=getWidth()-24,y=getHeight()/2f+1;
+            ink.setColor(0xffb1bfbe);
+            arrow.reset();
+            arrow.moveTo(x-7,y-4); arrow.lineTo(x+7,y-4); arrow.lineTo(x,y+5); arrow.close();
+            c.drawPath(arrow,ink);
+        }
     }
 
     /** Crisp vector lightning-bolt icon (zero Unicode font dependency on Android 4.1.2!) */
@@ -5239,9 +5800,17 @@ public class MainActivity extends Activity {
             }
             c.drawRoundRect(rect, r, r, rimPaint);
 
-            if (awaitingPreview) {
+            if (awaitingPreview && (reviewRequested || !glimpsed)) {
                 c.drawRoundRect(rect, r, r, badgePaint);
                 c.drawText(reviewRequested ? "OPENING…" : "CAPTURE…",w/2f,h/2f+4f,txtPaint);
+            } else if (joinPercent>=0) {
+                c.drawRoundRect(rect,r,r,badgePaint);
+                txtPaint.setTextSize(17);
+                c.drawText(joinPercent+"%",w/2f,h/2f+6,txtPaint);
+                txtPaint.setTextSize(11.5f);
+                bgPaint.setColor(AMBER);
+                c.drawRect(8,h-13,8+(w-16)*joinPercent/100f,h-9,bgPaint);
+                bgPaint.setColor(Color.parseColor("#1A2029"));
             } else if (isVideo) {
                 RectF br = new RectF(w - 42f, h - 22f, w - 6f, h - 6f);
                 c.drawRoundRect(br, 6f, 6f, badgePaint);

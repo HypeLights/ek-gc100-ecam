@@ -1,108 +1,212 @@
-![E-Cam for the Samsung Galaxy Camera EK-GC100. Electronic shutter, 16 MP, 21× optical zoom, Android 4.1.2.](docs/images/ecam.png)
+# <img src="src/main/res/drawable-xxhdpi/ic_studio.png" width="40" alt=""> E-Cam Studio
 
-# GC100 E-Cam
+E-Cam Studio is a camera app for the Samsung Galaxy Camera (EK-GC100) from 2012. It takes 16 MP photos with the electronic shutter, because the mechanical shutter in this camera no longer works. It also has thirteen film looks, a touch shutter, panoramas, and a gallery that sends photos to a phone.
 
-**New PC migration · 23 December 2026** — [Start here](START-HERE.md) · [Claude handoff](CLAUDE.md) · [Chat and screenshots](handoff/CONVERSATION.md) · [Version archive](handoff/history/README.md)
+![A white Samsung Galaxy Camera standing on a garden table in the sun](docs/images/camera.jpg)
 
-**E-Cam Studio 12.4** installs as `com.ecam.studio` alongside the original `com.ecam.gc100` app. Studio has its own preferences, signing key and `DCIM/ECamStudio` album. The migration notes above document the older 11.3 release.
+**Current version: 15.1**, 24 December 2026. See [what changed](docs/v15.1.md), [how to build it](#build-and-install), or [the safeguards](#camera-safeguards) to read before you change any camera code.
 
-**E-Cam lets a Samsung Galaxy Camera shoot 16 MP photos with a broken mechanical shutter.**
+## Why it exists
 
-This project started with a jammed zoom lens. The repair restored the zoom, but the shutter and aperture blades stayed open, washing out daylight shots. E-Cam switches the camera’s image processor to electronic rolling shutter just before each exposure.
+The zoom of this camera was repaired at a market in Wuhan. The zoom worked again, but the shutter and aperture blades stayed open from then on, and photos taken outside came out completely white. The picture on the screen still looked normal, and so did a photo taken in the middle of recording a video.
 
-[v12.4 zoom fixes](docs/v12.4.md) · [v12.3 speed tests](docs/v12.3.md) · [v12.2 burst notes](docs/v12.2.md) · [v11.0 tests](docs/v11.0.md) · [v12.4 source](src/main/) · [Build](#build-on-windows) · [Camera safeguards](#camera-safeguards)
-
-## Shoot and review
-
-![Two E-Cam screens. The viewfinder shows exposure settings and the corner thumbnail. Quick Control has tiles for the film look, shutter speed, ISO, white balance and focus.](docs/images/controls.jpg)
-
-*On-device screenshots from development builds. The Quick Control panel is from v8.5. Later versions include additional recipes.*
-
-1. **Open Studio from its launcher icon.** Physical buttons work while shooting. Studio leaves boot and global shutter launch to the original apps.
-2. **Tap a readout** on the left to adjust it. Hold to reset it. Slide up or down on EV for compensation in photo mode. In wide modes the controls move to the bottom and EV slides sideways.
-3. **Tap the film name** or swipe up to compare thirteen looks on a sample from the current scene. Petal 100, Dusk 250 and Silver 500 are original portrait, cinema and bleach-bypass interpretations. The numbers leave ISO unchanged. Tap a look for a full-frame preview. Tap the selected look again to close the strip. The strip always shows six whole previews and stops on a whole one. The thin line below shows how far along you are. Amber marks anything changed from its default. The WB button opens white balance, and Done there returns to your place in the strip. Small previews approximate color and omit full-resolution grain and bloom.
-4. **Tap the sliders** for shooting settings. Hold A, B or C to store the current look, tone, grain, tint, white balance, shifts, sharpness and dynamic range. Tap a saved recipe to restore those settings.
-5. **Tap the bottom-right frame icon** to cycle Standard, Pro and Clean. Hold it for setup. Pro supports a grid, level, histogram, EV scale and center mark. Studio adds framing masks and optional orange and blue stripes for very bright and dark preview areas. These guides leave saved pixels untouched.
-6. **Tap the gallery icon** to review Studio photos or develop a copy.
-7. **Choose Drive** in shooting settings. **Quick** is the default. It stores a 16 MP photo in under a second and brings the live view back sooner. **Quality** has the least noise and takes about two seconds. Quick switches to it in very dark scenes. **Burst** shoots while you hold the shutter. Quick and Burst ask for root through SuperSU. Until you allow it, every shot uses Quality.
-
-With **Eco-Idle** enabled, the viewfinder slows down when the camera is still. After about 90 seconds of inactivity, standby stops the preview and gyro. While the screen is lit, tap or half-press the shutter to resume.
-
-## One photograph, two recipes
-
-![Three matching crops of a blue car in Havana. The source has a bright blue car, CHROME S darkens and mutes the blue, and NEG 400 warms the sunlit buildings.](docs/images/recipes.jpg)
-
-Look at the blue hood and the shaded arches. **CHROME S** subdues saturated colors and deepens blues. **NEG 400** cools the shadows and warms the brighter walls. The 400 in the name describes the style and leaves ISO under your control.
-
-The two examples use the app’s [FilmCube.java](src/main/java/com/ecam/gc100/FilmCube.java) with standard tone and grain off. The source is a public test photograph. To keep the camera JPEG unchanged during normal shooting, select **PROVIA** with standard tone, grain off and normal gain.
-
-*Photo by [kuhnmi](https://www.flickr.com/photos/31176607@N05/41807460714), [Oldtimers on Paseo de Marti, Havana, Cuba](https://commons.wikimedia.org/wiki/File:Oldtimers_on_Paseo_de_Marti,_Havana,_Cuba_%2841807460714%29.jpg), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/). Cropped and resized for the comparison. The center and right panels also apply the indicated recipes.*
-
-## How long does a 16 MP photo take?
-
-In **v12.3**, a Quick shot is stored 0.8 to 0.9 seconds after firing and the live view returns in 1.1 to 1.4 seconds. Quality takes about 2.1 seconds. These are indoor results, and daylight is untested. The [v12.3 notes](docs/v12.3.md) explain how. The chart below shows v11.0.
-
-![One live v11.0 NEG 400 shot. The corner preview appeared 1.264 seconds after the shutter, the camera JPEG arrived at 2.047 seconds, and saving finished at 3.392 seconds.](docs/images/timing.png)
-
-In this **v11.0** capture, the corner preview appeared **783 ms before the camera delivered its JPEG**. Grading and saving then took another 1.345 seconds. The finished file measured 4608 × 3456 pixels and retained EXIF.
-
-The replay test measures just the work after JPEG delivery. Both recipes used the same saved input.
-
-| Recipe | Cold save | Warm save |
-| --- | ---: | ---: |
-| CHROME S | 2.209 s | 1.533 s |
-| NEG 400 | 2.089 s | 1.654 s |
-
-Both outputs matched the Java encoder byte for byte. These are individual runs. The [v11.0 test notes](docs/v11.0.md#tests) also record a slower, 3.562-second cold replay after reinstalling.
-
-## Inside E-Cam
-
-| Component | What it does |
+| Photo from Samsung's camera app at 12:33:04 | Video of the same view, started at 12:33:05 |
 | --- | --- |
-| [Samsung camera bridge](src/main/java/com/ecam/gc100/SecCameraBridge.java) | Selects rolling shutter before each exposure. The processor resets that setting between shots. |
-| [Viewfinder](src/main/java/com/ecam/gc100/CameraGlView.java) and [film recipes](src/main/java/com/ecam/gc100/FilmLooks.java) | In v11.1, the live preview builds its color tables from the save code. The preview feed and camera JPEG can still differ in exposure and detail. |
-| [Parallel JPEG processing](src/main/java/com/ecam/gc100/ParallelJpeg.java) and [ARMv7 code](src/main/native/) | Four workers process 144-row strips to limit memory use. The normal graded path keeps 16 MP resolution, JPEG quality 94 and EXIF. |
-| [Desktop experiments](experiments/digital-classics/) | Digital Classics compares eight creative looks. The separate [PowerShot A80 study](experiments/digital-classics/calibration/notes.md) measures JPEG tables, chart colors and edge response. It estimates the rendered output from a JPEG. Neither experiment runs in the Android capture path. |
+| ![A square in Venice, so overexposed that only faint outlines of a statue and a few people are left](docs/images/fault-photo.jpg) | ![The same square a second later with normal colors, a dark statue and orange houses](docs/images/fault-video.jpg) |
 
-## Build on Windows
+A normal photo relies on the mechanical shutter. The live view and video use an electronic one, which reads the sensor line by line. E-Cam makes the camera's image processor use the electronic shutter for 16 MP photos too. The processor forgets this setting after every shot, so the app sends it again before each photo and reads it back before it fires.
 
-**Target** · Samsung EK-GC100 running Android 4.1.2 (API 16) with Samsung camera libraries.
+The app was built with Gemini, ChatGPT and Claude.
 
-Use Android Studio JBR, SDK Platform 36, Build Tools 36.0.0 and Zig 0.13.0. Set ECAM_SDK and ECAM_ZIG if needed. The Studio wrapper recognizes this checkout’s local toolchain in build/toolchain.
+## Photos taken with it
+
+![Seven photos: yellow cube houses, a canal with a church tower, a lit hotel on the water at night, a windmill, the moon, a canal at sunset, and an airplane wing above clouds](docs/images/photos.jpg)
+
+*Taken from 18 to 21 December 2026 with E-Cam 11, the version before Studio. All of them use the Velvia look and were 16 MP before they were scaled down for this page.*
+
+## Using the camera
+
+| The viewfinder | The settings |
+| --- | --- |
+| ![The viewfinder, with shutter, exposure, ISO, EV and lens on the left, mode and film at the top, and the shutter button on the right](docs/images/viewfinder.jpg) | ![The Exposure page of the settings, with rows for who decides, slowest shutter, highest ISO and lamp flicker](docs/images/settings.jpg) |
+| Tap shutter, exposure, ISO, EV or lens on the left to change it. Hold one to put it back to normal. | Every row shows all its choices and explains the chosen one. White is the usual choice, amber is one you changed. |
+
+*Screenshots from the camera, version 15.1.*
+
+The two keys at the top left choose the mode and the film. On the right are the last photo, the self-timer, the shutter, the settings, and a key that switches between the Standard, Pro and Clean views. Pro can show a grid, a level, a histogram, an exposure scale and frame lines. None of these end up in the photo.
+
+### Modes
+
+| Mode | What it takes |
+| --- | --- |
+| Photo | 16 MP photos with every control |
+| Pano | Up to eight 16 MP photos, joined into one wide or tall picture |
+| Video | 1080p with sound |
+| Rapid | Small photos without any delay, taken from the live view |
+| Double | Two photos on top of each other |
+| Slit scan | The scene drawn line by line, so anything that moves bends |
+
+### What the shutter button does
+
+| Choice | Good for | Measured on the camera |
+| --- | --- | --- |
+| **Quick**, the usual choice | One photo, with the live view back while the photo is still being developed. Very dark scenes use Best automatically. | Photo stored after 0.8 to 0.9 s, live view back after 1.1 to 1.4 s |
+| **Best** | One photo with the least noise | About 2 s until the next photo |
+| **Burst** | Up to 10 photos while you hold the button | Five photos from a two-second hold, all saved 11.1 s after the press |
+
+The Quick times start when the camera fires. Focusing takes another 0.6 to 0.9 s, unless you half-press first. Zoomed in, the live view came back after 1.0 to 1.7 s. All of this was measured indoors in dim light, and the notes for [12.2](docs/v12.2.md), [12.3](docs/v12.3.md), [12.4](docs/v12.4.md) and [14.1](docs/v14.1.md) describe how.
+
+Quick and Burst need root access, which SuperSU asks for on the camera. Until you allow it, every photo uses Best.
+
+### Touch
+
+| Gesture | What happens |
+| --- | --- |
+| Tap | Focuses there. Later photos use the same point. |
+| Tap twice | Focuses in the middle again. |
+| Hold and drag | Shows that spot at 3×, with sharp edges marked in mint. |
+| Swipe up | Opens the films, with your pinned ones first. Hold a film to pin it. |
+| Swipe sideways | Switches between your last two films. |
+| Swipe down | Hides everything but the picture, and brings it back. |
+
+The key at the lower left turns on the touch shutter. A tap then focuses and takes one photo.
+
+### Panorama
+
+![Two hands holding the camera in a garden. The screen shows a ring in the middle, an orange dot on either side and the words "Turn to a dot, left or right"](docs/images/panorama.jpg)
+
+Press the shutter for the first photo, turn until the ring is on a dot, and hold still. The camera takes each photo by itself and shows the next dot. Press the shutter again to finish. Three level photos make about 21 MP, and joining them takes 12 to 16 seconds in the background while you go on shooting.
+
+Turn around the camera instead of swinging it at arm's length, because close objects otherwise shift against the background. Panorama works up to 85 mm, and holding the camera upright gives a taller picture. The panorama started in this picture joined two photos into one of 5504 × 2784 pixels.
+
+### Film looks
+
+![One photo of lit buildings in Shanghai at dusk in all thirteen looks, from Provia to Silver 500](docs/images/looks.jpg)
+
+*One photo from this camera, run through the app's color tables on a PC with standard tone and no grain.*
+
+Provia keeps the camera's own colors. The other looks are interpretations of film styles, made for this camera and not matched against real film, and the numbers in their names don't change the ISO. Grain, tone and white balance can be set separately, and the settings have room for three looks of your own. The live view shows the look before you shoot, though its exposure and fine detail can differ from the saved photo. [More about the looks and low light](docs/v14.0.md)
+
+For a photo exactly as the camera delivers it, use Best with Provia, standard tone and no grain.
+
+### Gallery and phone
+
+Tap the last photo to open the gallery. There you can zoom in, mark favorites, delete photos, or develop a copy with a different film, grain and tone. The original stays as it was.
+
+**Wi-Fi** in the gallery shows a QR code. A phone on the same network can scan it to look through the photos and videos and save them, one at a time or as a zip file. The page has no password, so anyone on that network can open it until you turn Wi-Fi sharing off again.
+
+## What has not been tested
+
+* Studio has been used by hand in daylight, but its speed and exposure were only measured indoors.
+* Panoramas have not been tried zoomed in.
+* The flash and battery life have not been tested in Studio.
+* Everything here comes from one camera, an EK-GC100 with Android 4.1.2.
+
+## Build and install
+
+You need Windows and:
+
+* Android Studio in its standard folder, for its Java tools
+* Android SDK Platform 36 and Build Tools 36.0.0. Set `ECAM_SDK` if the SDK is not in its usual place.
+* Zig 0.13.0. Set `ECAM_ZIG` to `zig.exe`.
+
+If `build/toolchain` already contains the SDK and Zig, the script finds them there.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Studio.ps1
 ```
 
-This runs the offline tests and builds `dist/ECam-Studio-v12.4.apk`. The Studio key and Windows-protected password file live under `$HOME\E-Cam-private\keys`. Use `-CreateKey` only when starting a new signing identity. Keep both files outside Git. Windows ties the password file to this account on this computer. Back up the keystore and its password securely before migrating computers.
-
-Studio uses Atkinson Hyperlegible for controls. Personal Studio builds also use Gotham Medium for headings and film names when `$HOME\E-Cam-private\fonts\Gotham-Medium.otf` is present. Without that file they use Atkinson Hyperlegible Bold. Keep Gotham outside the repository and omit it from builds for distribution.
-
-For the original package, follow the original-key checks in [START-HERE.md](START-HERE.md) using `tools/Check-ECam.ps1 -Build`. The output filename now ends in v12.0.apk.
-
-<details>
-<summary><strong>Run the offline color and shutter tests</strong></summary>
-
-With a JDK on your PATH, run these from the repository root. The tests cover interpolation, tone ramps, grain continuity across strips, repeated shutter events, app handoff, exposure planning, EXIF shutter time, drive selection, the sensor frame clock and the electronic level's orientation.
+This runs the offline tests, then builds and signs `dist/ECam-Studio-v15.1.apk`. It doesn't touch the camera. To install it over an earlier Studio and keep the settings, use `adb` from the SDK's `platform-tools` folder:
 
 ```powershell
-New-Item -ItemType Directory -Force build/test-classes
-javac -d build/test-classes src/main/java/com/ecam/gc100/FilmCube.java src/main/java/com/ecam/gc100/LaunchGate.java src/main/java/com/ecam/gc100/Horizon.java src/main/java/com/ecam/gc100/ExposurePlanner.java src/main/java/com/ecam/gc100/JpegMetadata.java src/main/java/com/ecam/gc100/DrivePolicy.java src/main/java/com/ecam/gc100/FrameClock.java src/main/java/com/ecam/gc100/RestBias.java tests/FilmCubeTest.java tests/LaunchGateTest.java tests/HorizonTest.java tests/ExposurePlannerTest.java tests/JpegMetadataTest.java tests/DrivePolicyTest.java tests/FrameClockTest.java tests/RestBiasTest.java
-java -cp build/test-classes com.ecam.gc100.FilmCubeTest
-java -cp build/test-classes com.ecam.gc100.LaunchGateTest
-java -cp build/test-classes com.ecam.gc100.HorizonTest
-java -cp build/test-classes com.ecam.gc100.ExposurePlannerTest
-java -cp build/test-classes com.ecam.gc100.JpegMetadataTest
-java -cp build/test-classes com.ecam.gc100.DrivePolicyTest
-java -cp build/test-classes com.ecam.gc100.FrameClockTest
-java -cp build/test-classes com.ecam.gc100.RestBiasTest
+adb install -r dist\ECam-Studio-v15.1.apk
 ```
 
+Android refuses the update when the camera has less than about 410 MB of internal storage free.
+
+<details>
+<summary><strong>Signing key and fonts</strong></summary>
+
+The Studio key and its password file are in `$HOME\E-Cam-private\keys`, outside this repository. Add `-CreateKey` to the build command only the first time, to make a new key. An app signed with a different key can't update the installed one.
+
+Windows ties the password file to one account on one computer. Back up the key and the password itself before you move to another PC.
+
+The app uses Atkinson Hyperlegible. If `$HOME\E-Cam-private\fonts\Gotham-Medium.otf` exists, headings and film names use Gotham instead. Keep that font out of the repository and out of any build you give to someone else.
+
 </details>
+
+### The original app
+
+Studio (`com.ecam.studio`) is installed beside the original E-Cam (`com.ecam.gc100`). Each has its own settings, signing key and album, and Studio saves to `DCIM/ECamStudio`. Studio opens from its icon. Only the original can open when the camera is turned on or when you press the shutter button. [START-HERE.md](START-HERE.md) explains how to build the original and restore its key.
+
+## Tests
+
+The ten offline suites need only a Java JDK and no camera:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Check-ECam.ps1
+```
+
+After a change to the panorama, also join nine simulated ones with the app's own code. This needs `ECAM_ZIG`, a JDK, NumPy and Pillow:
+
+```powershell
+python tests/check-stitch.py
+```
+
+The notes for each version list the tests that run on the camera itself. Some of them take photos and move the lens, so make sure that the lens has room. [tests/benchmark.ps1](tests/benchmark.ps1) was written for the original app and doesn't test Studio.
 
 ## Camera safeguards
 
 > [!WARNING]
-> Keep Samsung’s stock Camera package and its `BootCamera` component enabled. Never write to M-9MO flash category `0x0F`. Preserve the per-exposure rolling shutter guard, wide-open aperture handling, flash protections and memory fallbacks.
+> * Keep Samsung's Camera app and its `BootCamera` component enabled. Without them the camera may not finish starting.
+> * Never write to category `0x0F` of the M-9MO image processor. It writes to the processor's own firmware memory.
+> * Set the electronic shutter before every 16 MP photo and read it back from the processor. A write can report success without arriving.
+> * Keep the aperture wide open, and keep the flash protections and the fallbacks for low memory.
+> * Don't use the Lab button in the original E-Cam 11.3. It fires the damaged mechanical shutter.
 
-The [hardware benchmark](tests/benchmark.ps1) can restart E-Cam and take photos. Check the selected device and lens clearance first. Replay requires the matching installed APK and `/sdcard/ISPD/verify_16mp_auto.jpg` on the camera. The repository excludes personal captures, device logs and signing keys.
+Quick and Burst depend on exact timing. Read the notes for [12.2](docs/v12.2.md), [12.3](docs/v12.3.md) and [12.4](docs/v12.4.md) before you change them. Test at several zoom steps afterwards, and compare the exposure of the photos as well as counting them.
+
+## Inside the app
+
+The Java code is in [src/main/java/com/ecam/gc100](src/main/java/com/ecam/gc100/).
+
+| Part | Where to start |
+| --- | --- |
+| Viewfinder, touch and modes | [MainActivity](src/main/java/com/ecam/gc100/MainActivity.java), [CameraGlView](src/main/java/com/ecam/gc100/CameraGlView.java), [HudOverlayView](src/main/java/com/ecam/gc100/HudOverlayView.java) |
+| Settings | [SettingsPanel](src/main/java/com/ecam/gc100/SettingsPanel.java) |
+| Exposure | [ExposurePlanner](src/main/java/com/ecam/gc100/ExposurePlanner.java) |
+| Electronic shutter and Samsung's camera library | [SecCameraBridge](src/main/java/com/ecam/gc100/SecCameraBridge.java) |
+| Quick and Burst | [QuickBurst](src/main/java/com/ecam/gc100/QuickBurst.java), [DrivePolicy](src/main/java/com/ecam/gc100/DrivePolicy.java), [FrameClock](src/main/java/com/ecam/gc100/FrameClock.java) |
+| Film looks | [FilmLooks](src/main/java/com/ecam/gc100/FilmLooks.java), [FilmCube](src/main/java/com/ecam/gc100/FilmCube.java) |
+| Developing and saving on four cores | [ParallelJpeg](src/main/java/com/ecam/gc100/ParallelJpeg.java), [native code for ARMv7](src/main/native/) |
+| Panorama | [AimGuide](src/main/java/com/ecam/gc100/AimGuide.java), [Stitch](src/main/java/com/ecam/gc100/Stitch.java), [Panorama](src/main/java/com/ecam/gc100/Panorama.java) |
+| Gallery and phone page | [PlaybackPanel](src/main/java/com/ecam/gc100/PlaybackPanel.java), [WifiPhotoServer](src/main/java/com/ecam/gc100/WifiPhotoServer.java) |
+
+## Version notes
+
+| Version | What it brought |
+| --- | --- |
+| [15.1](docs/v15.1.md) | Panoramas from separate 16 MP photos, and settings that explain themselves |
+| [15.0](docs/v15.0.md) | Touch shutter and a focus point that stays |
+| [14.1](docs/v14.1.md) | Faster saving, most of all after a burst |
+| [14.0](docs/v14.0.md) | New color tables for six films, and less color noise in low light |
+| [12.4](docs/v12.4.md) | Quick photos no longer reset the lens when zoomed in |
+| [12.3](docs/v12.3.md) | The live view comes back sooner after a photo |
+| [12.2](docs/v12.2.md) | Quick and Burst |
+| [11.0](docs/v11.0.md) | Chrome S and Neg 400, and faster saving on four cores |
+
+## Also in this repository
+
+* [CLAUDE.md](CLAUDE.md) is the technical handoff: architecture, history and open work.
+* [START-HERE.md](START-HERE.md) and [handoff](handoff/) cover the move to a new PC in December 2026, with [older versions](handoff/history/README.md) and the [conversation](handoff/CONVERSATION.md) about it.
+* [Digital Classics](experiments/digital-classics/README.md) is a desktop experiment with the looks of old digital cameras. It isn't part of the app.
+
+Signing keys, full-size photos and device logs are kept out of the repository.
+
+## Credits
+
+* [Atkinson Hyperlegible](src/main/assets/fonts/OFL.txt) is used under the SIL Open Font License.
+* [jni.h](src/main/native/jni.h) comes from the Android Open Source Project under the [Apache License 2.0](src/main/native/LICENSE-Apache-2.0.txt).
+* [Samsung's published kernel source](https://github.com/adamoutler/EK-GC100_Galaxy_Camera/blob/master/drivers/media/video/m9mo.c) for this camera and the notes in [GalaxyCameraRevived](https://github.com/simoneluconi/GalaxyCameraRevived) helped to explain the camera driver.
+
+E-Cam is a personal project and isn't connected to Samsung or to the makers of the films its looks are named after.

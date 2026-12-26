@@ -6,17 +6,25 @@ package com.ecam.gc100;
  */
 final class FilmCube {
     static final int CHROME=8, NEG=9, PETAL=10, DUSK=11, SILVER=12, SIZE=17*17*17;
-    private static final int[][] tables=new int[(SILVER-CHROME+1)*3][];
+    private static final int[][] tables=new int[(SILVER+1)*3][];
     static final byte[] noise=grain();
 
-    static boolean uses(int look) { return look>=CHROME && look<=SILVER; }
+    static boolean uses(int look) { return look>=1 && look<=SILVER && look!=6; }
+
+    // Velvia's fine texture and the coarser tungsten stock share the same
+    // correlated noise field. Keep the integer scaling in sync with film.h.
+    static int amplitude(int look,int grain) {
+        if (grain==0) return 0;
+        int strong=look==5 ? 19 : look==4 ? 18 : look==1 ? 24 : look==7 ? 32 : 28;
+        return grain==1 ? (strong+1)/2 : strong;
+    }
     private static double unit(double v) { return Math.min(1,Math.max(0,v)); }
     private static double ramp(double x) { x=unit(x); return x*x*(3-2*x); }
     private static int rgb(double v) { return (int)(unit(v)*255+0.5); }
     private static int clip(int x) { return x<0?0:x>255?255:x; }
 
     static synchronized int[] table(int look,int tone) {
-        int index=(look-CHROME)*3+tone;
+        int index=look*3+tone;
         if (tables[index]!=null) return tables[index];
         int[] out=new int[SIZE];
         boolean neg=look==NEG;
@@ -73,6 +81,83 @@ final class FilmCube {
                     navy=y+(B-l)*sat+.032*shadow-.014*light;
                 }
             }
+            if (look<CHROME) {
+                // Work in the rendered camera space. Apply contrast once to
+                // brightness, then fit the color difference inside the gamut.
+                double sourceL=l;
+                double cyan=ramp((Math.min(B,G)-R)*5);
+                double rose=ramp((R-G)*4)*ramp((B-G)*5);
+                double warm=ramp((R-B)*4)*ramp((R-G+.035)*6);
+                double density=ramp((chroma-.07)*2.4);
+                double middle=4*l*(1-l);
+                double dark=(1-ramp(l/.54))*ramp(l/.15);
+                double high=ramp((l-.46)/.43)*(1-.72*shoulder);
+                double skinBand=skin*ramp(chroma*10)*middle;
+                double k,black,white,dr,dg,db;
+                if (look==1) {
+                    // Classic Chrome: dense blue, quieter greens and warm print whites.
+                    k=.47; black=.021; white=.037;
+                    sat=.79+.12*skinBand-.14*leaf+.035*blue;
+                    dr=.025*high-.022*dark+.061*leaf;
+                    dg=.012*high+.012*cyan-.014*leaf;
+                    db=.032*dark-.031*high-.055*leaf-.016*blue;
+                    l-=middle*(.036*blue+.034*density*(1-skinBand));
+                } else if (look==2) {
+                    // Classic Neg: cool low values, warm red crossover and a dense midrange.
+                    k=.73; black=.041; white=.051;
+                    sat=.94+.045*warm-.115*leaf-.06*blue;
+                    dr=-.045*dark+.055*high+.044*leaf;
+                    dg=.031*dark+.008*high-.031*warm;
+                    db=.036*dark-.061*high-.044*leaf;
+                    l-=.036*density*middle;
+                } else if (look==3) {
+                    // Nostalgic Neg: amber upper mids, less yellow at the paper white.
+                    k=.31; black=.031; white=.054;
+                    sat=.93-.10*skinBand-.08*leaf;
+                    dr=.064*high+.021*middle+.03*leaf;
+                    dg=.026*high+.009*dark;
+                    db=.023*dark-.071*high-.03*warm;
+                    l+=.021*skinBand;
+                } else if (look==4) {
+                    // Reala: low crossover, open faces and neutral light grays.
+                    k=.22; black=.013; white=.028;
+                    sat=.96-.12*skinBand-.07*leaf-.04*rose;
+                    dr=.017*middle+.021*leaf;
+                    dg=.008*middle;
+                    db=.008*dark-.012*high+.018*skinBand;
+                    l+=.032*skinBand;
+                } else if (look==5) {
+                    // Velvia: slide density without black speckling or blocked reds.
+                    k=.57; black=.009; white=.019;
+                    sat=1.23+.10*leaf+.065*blue-.22*skinBand-.18*density;
+                    dr=.010*warm-.020*leaf-.013*cyan;
+                    dg=.012*leaf-.015*rose+.009*cyan;
+                    db=.014*blue-.038*leaf-.009*warm;
+                    l-=middle*(.032*blue+.020*density*(1-skinBand));
+                } else {
+                    // 800T: cyan shadows, a cooler neutral axis and amber practical lights.
+                    k=.41; black=.022; white=.044;
+                    sat=.89+.09*warm-.13*leaf;
+                    dr=-.056*dark+.042*high;
+                    dg=.022*dark+.007*high;
+                    db=.075*dark+.018*middle-.044*high;
+                }
+                l=unit(l);
+                k+=(tone-1)*.24;
+                y=l+k*l*(1-l)*(2*l-1)+(black+(1-tone)*.006)*(1-l)*(1-l)
+                        -(white+(1-tone)*.012)*shoulder;
+                // Restrict chroma in the toe where the sensor has least signal.
+                sat*= (.66+.34*ramp(l/.23))*(1-.19*shoulder);
+                red=y+(R-sourceL)*sat+dr;
+                green=y+(G-sourceL)*sat+dg;
+                navy=y+(B-sourceL)*sat+db;
+                double top=Math.max(red,Math.max(green,navy))-y;
+                double bottom=y-Math.min(red,Math.min(green,navy));
+                double load=Math.max(top/Math.max(.001,1-y),bottom/Math.max(.001,y));
+                double fit=load<=.78 ? 1 : (.78+.22*(load-.78)/(load-.56))/load;
+                out[n++]=(rgb(y+(red-y)*fit)<<16)|(rgb(y+(green-y)*fit)<<8)|rgb(y+(navy-y)*fit);
+                continue;
+            }
             // Smoothly compress chroma before clipping a saturated channel.
             double peak=Math.max(red,Math.max(green,navy));
             double low=Math.min(red,Math.min(green,navy));
@@ -115,7 +200,7 @@ final class FilmCube {
 
     static void apply(int[] pixels,int w,int h,int start,int look,int grain,int tone,int[] push,int keep) {
         int[] lut=table(look,tone);
-        int amp=grain==2?30:grain==1?15:0;
+        int amp=(amplitude(look,grain)*15+7)/14;
         for(int y=start,i=0;y<start+h;y++) for(int x=0;x<w;x++,i++) {
             int p=pixels[i],r=(p>>16)&255,g=(p>>8)&255,b=p&255;
             if (push!=null) {

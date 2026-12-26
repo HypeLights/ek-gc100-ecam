@@ -17,9 +17,15 @@ final class FinderControls {
         1, 2, 3, 4, 5, 6, 7
     };
 
+    static final String PINS="pinned_films";
+    static int[] filmOrder(Context c) {
+        int pins=c.getSharedPreferences(MainActivity.PREFS,Context.MODE_PRIVATE).getInt(PINS,0);
+        return FinderTools.order(FILM_ORDER,pins);
+    }
+
     /** Line icons drawn at native resolution, with separate large touch targets. */
     static final class RailKey extends android.widget.Button {
-        static final int TIMER=0, DISPLAY=1, ADJUST=2;
+        static final int TIMER=0, DISPLAY=1, ADJUST=2, TOUCH=3;
         private final int kind;
         private int page;
         private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -55,6 +61,20 @@ final class FinderControls {
                     c.drawLine(knob+6,line,x+20,line,ink);
                     c.drawCircle(knob,line,5,ink);
                 }
+            } else if (kind==TOUCH) {
+                // A fingertip on the focus frame. Struck through while off, amber while on.
+                ink.setColor(0x8a000000);
+                ink.setStyle(Paint.Style.FILL);
+                c.drawCircle(x,y,31,ink);
+                ink.setColor(page!=0 ? 0xffffae73 : 0xffdcdad3);
+                c.drawCircle(x,y,6,ink);
+                ink.setStyle(Paint.Style.STROKE);
+                c.drawCircle(x,y,13,ink);
+                for(int i=-1;i<=1;i+=2) for(int j=-1;j<=1;j+=2) {
+                    c.drawLine(x+i*20,y+j*20,x+i*12,y+j*20,ink);
+                    c.drawLine(x+i*20,y+j*20,x+i*20,y+j*12,ink);
+                }
+                if (page==0) c.drawLine(x-19,y+19,x+19,y-19,ink);
             } else {
                 for(int i=-1;i<=1;i+=2) for(int j=-1;j<=1;j+=2) {
                     c.drawLine(x+i*20,y+j*14,x+i*10,y+j*14,ink);
@@ -164,6 +184,13 @@ final class FinderControls {
         private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Rect image=new Rect();
         private Bitmap frame;
+        private boolean pinned;
+        private final android.graphics.Path fold=new android.graphics.Path();
+        void setPinned(boolean value) {
+            pinned=value;
+            setContentDescription(pinned ? title+", pinned" : title);
+            invalidate();
+        }
         FilmFrame(Context c,int look,boolean active) {
             super(c);
             title=FilmLooks.DISPLAY_NAMES[look];
@@ -174,6 +201,11 @@ final class FinderControls {
             setSelected(active);
         }
         @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
+            fold.reset();
+            fold.moveTo(w-26,0);
+            fold.lineTo(w,0);
+            fold.lineTo(w,26);
+            fold.close();
             ink.setTextSize(21);
             float width=ink.measureText(title), room=w-4;
             if (width>room) ink.setTextSize(21*room/width);
@@ -188,6 +220,10 @@ final class FinderControls {
             else {
                 ink.setColor(0xff232321);
                 canvas.drawRect(image,ink);
+            }
+            if (pinned) {
+                ink.setColor(0xffffb578);
+                canvas.drawPath(fold,ink);
             }
             ink.setColor(selected?0xffffb578:0xffefede8);
             if(selected) canvas.drawRect(0,h-43,w,h-39,ink);

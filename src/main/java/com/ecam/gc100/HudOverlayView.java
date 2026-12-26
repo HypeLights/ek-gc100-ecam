@@ -179,6 +179,34 @@ public class HudOverlayView extends View {
         if (changed && showsGuide(GUIDE_LEVEL)) postInvalidate();
     }
 
+    private FinderTools.Loupe loupe;
+    private final Paint glassInk=new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    void setLoupe(FinderTools.Loupe value) {
+        loupe=value;
+        invalidate();
+    }
+
+    private void drawLoupe(Canvas canvas,FinderTools.Loupe g) {
+        int x=g.left, y=g.top, right=x+FinderTools.Loupe.W, bottom=y+FinderTools.Loupe.H;
+        int sx=g.sourceX, sy=g.sourceY;
+        glassInk.setStyle(Paint.Style.STROKE);
+        for (int pass=0;pass<2;pass++) {
+            glassInk.setColor(pass==0 ? 0xca000000 : 0xfff7f4ed);
+            glassInk.setStrokeWidth(pass==0 ? 6 : 2);
+            canvas.drawRect(x-1,y-1,right+1,bottom+1,glassInk);
+            if (pass==1) glassInk.setColor(0xff66ffd1);
+            canvas.drawRect(sx,sy,sx+FinderTools.Loupe.W/FinderTools.Loupe.ZOOM,
+                    sy+FinderTools.Loupe.H/FinderTools.Loupe.ZOOM,glassInk);
+        }
+        glassInk.setStyle(Paint.Style.FILL);
+        glassInk.setTypeface(UiType.bold);
+        glassInk.setTextSize(23);
+        glassInk.setShadowLayer(4,0,1,Color.BLACK);
+        canvas.drawText("3×",x,y-12,glassInk);
+        glassInk.clearShadowLayer();
+    }
+
     public void setViewport(int x, int y, int w, int h) {
         this.vpX = x; this.vpY = y; this.vpW = w; this.vpH = h;
         postInvalidate();
@@ -214,6 +242,123 @@ public class HudOverlayView extends View {
         this.afNormX = normX;
         this.afNormY = normY;
         postInvalidate();
+    }
+
+    // The chosen focus point stays faintly visible between shots when it is off center.
+    private float homeX=.5f, homeY=.5f;
+    void setFocusPoint(float x,float y) {
+        homeX=x;
+        homeY=y;
+        postInvalidate();
+    }
+
+    // Panorama guide. The ring stays in the middle of the screen, the dots stay in the scene.
+    private boolean panorama;
+    private AimGuide aim;
+    private int upright; // Quarter turns of the texts while the camera is held upright.
+    private final java.util.ArrayList<Bitmap> taken=new java.util.ArrayList<Bitmap>();
+    private final java.util.ArrayList<Float> takenAt=new java.util.ArrayList<Float>();
+    private final Paint aimInk=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Path arrow=new Path();
+    private static final float RING=46;
+
+    void setPanorama(boolean on,AimGuide guide) {
+        panorama=on;
+        aim=guide;
+        postInvalidate();
+    }
+    void setUpright(int turn) { if (turn!=upright) { upright=turn; postInvalidate(); } }
+    /** A small copy of each photo, laid out as they overlap. Null clears them. */
+    void addTaken(Bitmap b,float yaw) {
+        if (b==null) { taken.clear(); takenAt.clear(); }
+        else { taken.add(b); takenAt.add(yaw); }
+        postInvalidate();
+    }
+
+    private void note(Canvas c,String text,float x,float y,float size) {
+        aimInk.setTypeface(UiType.bold);
+        aimInk.setTextSize(size);
+        aimInk.setTextAlign(Paint.Align.CENTER);
+        aimInk.setStyle(Paint.Style.FILL);
+        float w=aimInk.measureText(text)*.5f+18;
+        aimInk.setColor(0x96000000);
+        c.drawRoundRect(new RectF(x-w,y-size*1.05f,x+w,y+size*.5f),9,9,aimInk);
+        aimInk.setColor(0xfff6f4ec);
+        c.drawText(text,x,y,aimInk);
+    }
+
+    private void drawAim(Canvas c,int rx,int ry,int rw,int rh) {
+        AimGuide.View v=aim==null ? null : aim.view;
+        float cx=rx+rw*.5f,cy=ry+rh*.5f;
+        boolean running=v!=null && v.state!=AimGuide.WAITING;
+        aimInk.setShader(null);
+        // Dots first, so the ring is always on top.
+        for (int i=0;running && i<v.dots;i++) {
+            float x=Math.max(-.5f,Math.min(.5f,v.x[i])),y=Math.max(-.5f,Math.min(.5f,v.y[i]));
+            boolean outside=x!=v.x[i] || y!=v.y[i];
+            float px=cx+x*(rw-(outside ? 84 : 0)),py=cy+y*(rh-(outside ? 84 : 0));
+            aimInk.setStyle(Paint.Style.FILL);
+            aimInk.setColor(0x78000000);
+            c.drawCircle(px,py,31,aimInk);
+            aimInk.setColor(v.state==AimGuide.BUSY ? 0x90ffb763 : 0xffffb763);
+            if (outside) {
+                float dx=v.x[i]*rw,dy=v.y[i]*rh,n=(float)Math.max(1,Math.hypot(dx,dy));
+                dx/=n; dy/=n;
+                arrow.reset();
+                arrow.moveTo(px+dx*21,py+dy*21);
+                arrow.lineTo(px-dx*11-dy*17,py-dy*11+dx*17);
+                arrow.lineTo(px-dx*11+dy*17,py-dy*11-dx*17);
+                arrow.close();
+                c.drawPath(arrow,aimInk);
+            } else c.drawCircle(px,py,24,aimInk);
+        }
+        aimInk.setStyle(Paint.Style.STROKE);
+        aimInk.setStrokeWidth(7);
+        aimInk.setColor(0x78000000);
+        c.drawCircle(cx,cy,RING,aimInk);
+        aimInk.setStrokeWidth(3.5f);
+        aimInk.setColor(running && v.state==AimGuide.HOLD ? 0xff92e2c2 : 0xf0f6f4ec);
+        c.drawCircle(cx,cy,RING,aimInk);
+        if (running && v.progress>0) {
+            aimInk.setStrokeWidth(9);
+            c.drawArc(new RectF(cx-RING,cy-RING,cx+RING,cy+RING),-90,360*v.progress,false,aimInk);
+        }
+
+        // Texts and small pictures, the right way up for however the camera is held.
+        boolean tall=upright!=0;
+        float down=tall ? rw*.5f : rh*.5f;
+        c.save();
+        c.rotate(-90*upright,cx,cy);
+        String text,more=null;
+        if (!running) { text="Press the shutter for the first photo"; more="Then aim the ring at each dot. The camera shoots by itself."; }
+        else if (v.state==AimGuide.TURN) {
+            text=Math.abs(v.roll)>8 ? "Level the camera" : v.count==1 ? "Turn to a dot, left or right" : "Turn to the next dot";
+            if (v.count>1) more="Press the shutter to finish";
+        } else if (v.state==AimGuide.FULL) text="Joining the photos";
+        else text="Hold still";
+        float line=cy+down-(running ? 128 : 78);
+        note(c,text,cx,line,27);
+        if (more!=null) note(c,more,cx,line+(running ? -44 : 42),20);
+        if (running && !taken.isEmpty()) {
+            float w=88,h=66,along=tall ? h : w,degree=along/(tall ? 58 : 74),low=1e9f,high=-1e9f;
+            for (float a:takenAt) { low=Math.min(low,a); high=Math.max(high,a); }
+            for (int i=0;i<taken.size();i++) {
+                float x=cx+(takenAt.get(i)-(low+high)*.5f)*degree,y=cy+down-(tall ? 56 : 46);
+                c.save();
+                c.translate(x,y);
+                c.rotate(90*upright);
+                aimInk.setColor(Color.WHITE);
+                aimInk.setStyle(Paint.Style.FILL);
+                RectF box=new RectF(-w/2,-h/2,w/2,h/2);
+                c.drawBitmap(taken.get(i),null,box,aimInk);
+                aimInk.setStyle(Paint.Style.STROKE);
+                aimInk.setStrokeWidth(1.5f);
+                aimInk.setColor(0xb0f6f4ec);
+                c.drawRect(box,aimInk);
+                c.restore();
+            }
+        }
+        c.restore();
     }
 
     public void setAfState(int state) {
@@ -258,6 +403,11 @@ public class HudOverlayView extends View {
         if (w <= 0 || h <= 0) return;
 
         int rx = vpX, ry = vpY, rw = (vpW > 0 ? vpW : w), rh = (vpH > 0 ? vpH : h);
+
+        if (loupe!=null) {
+            drawLoupe(canvas,loupe);
+            return;
+        }
 
         // 0a. Live Slit-Scan sweep inside active viewport
         Bitmap live = liveCanvasBitmap;
@@ -365,6 +515,14 @@ public class HudOverlayView extends View {
             // Crisp center crosshair dot
             canvas.drawCircle(cx, cy, 2.5f, afPaint);
         }
+
+        if (afState==AF_IDLE && infoLevel!=INFO_PURE && !panorama && !FinderTools.centered(homeX,homeY)) {
+            float cx=rx+homeX*rw,cy=ry+homeY*rh;
+            afPaint.setColor(0x9cffffff);
+            drawAfBrackets(canvas,cx,cy,30,24,9,afShadowPaint);
+            drawAfBrackets(canvas,cx,cy,30,24,9,afPaint);
+        }
+        if (panorama) drawAim(canvas,rx,ry,rw,rh);
 
         // 3. Luma histogram (Pro guide), tucked top-right inside the frame
         if (showsGuide(GUIDE_HIST)) {
